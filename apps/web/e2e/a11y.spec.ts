@@ -54,6 +54,10 @@ test('A11Y-01: axe finds no serious or critical issue on any screen', async ({ b
   await conflict.focus(); // Esc still closes the non-modal panel when focus is back on the map
   await a.keyboard.press('Escape');
   await expect(a.getByRole('dialog')).toHaveCount(0);
+  await a.getByRole('button', { name: 'Bed 1, empty' }).click();
+  await a.getByRole('button', { name: /^S-\d{4}$/ }).focus(); // a closed staff menu must not swallow Esc
+  await a.keyboard.press('Escape');
+  await expect(a.getByRole('dialog')).toHaveCount(0);
   await tab(a, 'Conflicts');
   found.push(...(await axe(a, 'conflicts')));
   await a.getByRole('button', { name: 'Keep Imani Calloway' }).click();
