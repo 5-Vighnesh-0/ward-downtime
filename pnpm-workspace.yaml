@@ -16,3 +16,7 @@ trustPolicyExclude:
   # maintainer who publishes 7.x; the 6.x line never had provenance. Pulled in by Babel via workbox-build.
   - semver@6.3.1
 blockExoticSubdeps: true
+
+# GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f (via eslint). Remove once eslint's own range pulls 7.1.1+.
+overrides:
+  cross-spawn: ^7.1.1

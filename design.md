@@ -211,7 +211,7 @@ sequenceDiagram
 | `navigator.storage.persist()` | Asks browser not to evict | None (it is the platform API) | Yes, but not guaranteed on Safari (§8.2) |
 | TanStack Query | Caching for online-only reads (admin lists, audit, health) | SWR: equivalent; TQ is mandated | **Flagged: unsuitable for the board/log.** It is a cache, not a durable queue. The board comes from Dexie through the sync engine. TQ is limited to online-only admin reads (§10.2). |
 | Zustand | Small store for UI state and the derived board view | Redux Toolkit: more ceremony for the same job | Approved but **not used** (M3b): the engine already publishes its state, and React's `useSyncExternalStore` reads it with no dependency |
-| Tailwind + Radix UI | Compiled CSS (CSP-safe), accessible primitives (dialog, focus trap) | MUI: runtime CSS-in-JS conflicts with strict CSP | Tailwind yes. Radix approved but **not used** (M3b): the native `<dialog>` with `showModal()` traps focus, closes on Esc and restores focus in every target browser |
+| Tailwind + Radix UI | Compiled CSS (CSP-safe), accessible primitives (dialog, focus trap) | MUI: runtime CSS-in-JS conflicts with strict CSP | Tailwind yes. Radix approved but **not used** (M3b): the native `<dialog>` closes on Esc in every target browser. The bed panel is non-modal (`show()`, no scrim) and returns focus to the bed tile on close; the other dialogs use `showModal()`, which traps focus and restores it |
 | WebCrypto Ed25519 | Small fast signatures; native in Chrome 137+, Firefox 129+, Safari 17+ ([caniuse](https://caniuse.com/mdn-api_subtlecrypto_importkey_ed25519)) | ECDSA P-256: wider legacy support, but signature malleability and more parameters to get wrong | Yes for "current browsers". Edge support is assumed from Chromium and is NOT VERIFIED. |
 | Node 22 + Fastify | Schema-first routes, low overhead, built-in body limit | Express: no native schema/body-limit model | Yes |
 | PostgreSQL 16 + Drizzle | Transactions, unique constraints for idempotency, row lock for ordering; typed SQL migrations | SQLite: fine for scale, but no role separation for the append-only grants; Prisma: heavier engine binary | Yes |
@@ -464,9 +464,21 @@ CREATE TABLE exports (
   encrypted   boolean NOT NULL,
   sha256      bytea NOT NULL                   -- of the produced file; content not stored
 );
+
+-- Hospital branding (FR-16, SEC-32): one row, display only, never in the event log
+CREATE TABLE ward_settings (
+  id             smallint    PRIMARY KEY CHECK (id = 1),
+  hospital_name  text,
+  accent         text,                            -- hex, at least 4.5:1 on white
+  logo           bytea CHECK (octet_length(logo) <= 204800),
+  logo_type      text  CHECK (logo_type IN ('image/png','image/jpeg')),
+  bays           jsonb,                           -- display-only groups of bed IDs
+  updated_at     timestamptz NOT NULL DEFAULT now(),
+  updated_by     text REFERENCES staff(staff_id)
+);
 ```
 
-**Append-only enforcement.** Migrations run as role `wdb_owner`. The app connects as `wdb_app`, with `GRANT SELECT, INSERT ON events, audit_log`, no `UPDATE/DELETE/TRUNCATE`, and `UPDATE` only on `log_head`, `devices`, `staff`, `sessions`. A `BEFORE UPDATE OR DELETE` trigger on `events` and `audit_log` raises an exception as a backstop.
+**Append-only enforcement.** Migrations run as role `wdb_owner`. The app connects as `wdb_app`, with `GRANT SELECT, INSERT ON events, audit_log`, no `UPDATE/DELETE/TRUNCATE`, and `UPDATE` only on `log_head`, `devices`, `staff`, `sessions`; on `ward_settings` it has `SELECT, INSERT, UPDATE` and no `DELETE`. A `BEFORE UPDATE OR DELETE` trigger on `events` and `audit_log` raises an exception as a backstop.
 
 ### 4.5 IndexedDB stores (Dexie, database `wdb`, version 1)
 
@@ -516,6 +528,9 @@ Base path `/api/v1`. JSON only. Every error uses one shape: `{"error":{"code":"�
 | `GET /admin/devices`, `POST /admin/devices/{id}/approve`, `POST /admin/devices/{id}/revoke` | admin | Device lifecycle |
 | `GET /admin/staff`, `POST /admin/staff`, `PATCH /admin/staff/{id}` | admin | Staff management |
 | `GET /audit?before={id}&limit={n≤500}&staffId&deviceId&action` (newest first; `next` is the `before` for the next page), `POST /audit/export` `{passphrase}` (a POST so the passphrase never sits in a URL) | charge/admin | FR-14 |
+| `GET /branding` | none | Hospital name, accent, logo as a `data:` URL, bays (FR-16). No session needed; 60 a minute per client |
+| `PUT /admin/branding` | admin | Set name, accent and bays (JSON). Audited as `BRANDING_CHANGED` |
+| `PUT /admin/branding/logo` | admin | Replace the logo. Raw PNG or JPEG body, at most 200 KB; type read from the bytes (SEC-32). Audited as `BRANDING_CHANGED` |
 | `GET /admin/health` | admin | Head seq and hash, devices (last seen, clock offset, last deviceSeq), last-24 h counts from the audit log, push p50/p95, live SSE clients, alerts |
 
 ### 5.3 Push: request, response, idempotency
@@ -579,7 +594,7 @@ Other per-event statuses: `{"status":"duplicate","serverSeq":97}` and `{"status"
 
 | Device state | Meaning | Board badge |
 |---|---|---|
-| `queued` / `sending` | In outbox, not confirmed | **Pending** (dashed outline + clock icon) |
+| `queued` / `sending` | In outbox, not confirmed | **Not sent** (dashed outline + clock icon; My changes still calls it "Pending: not yet sent") |
 | confirmed + `applied` / `noop` | Has `serverSeq`; reducer applied it | **Confirmed** (solid, no badge; tick in My changes) |
 | confirmed + `held` | Part of an open conflict | **Conflict** (thick border + warning icon + "Conflict") |
 | confirmed + `rejected` | Lost a resolution | **Not kept** (in My changes and bed history) |
@@ -842,7 +857,7 @@ RFC 4180 quoting. Cells starting with `= + - @` are prefixed with `'` (CSV injec
 
 ### 8.3 Unsynced counter
 
-The app header always shows `Unsynced: N`, where N = outbox items in `queued`/`sending`/`refused`. It turns into a warning style (icon + text) when N > 0 **and** the last successful push was more than 10 min ago. Tapping it opens **My changes**.
+The app header always shows a status pill, "Online · all sent" or "Offline · N not sent", where N = outbox items in `queued`/`sending`/`refused`. It turns into a warning style (icon + text) when N > 0 **and** the last successful push was more than 10 min ago. Tapping it opens **My changes**.
 
 ### 8.4 Export-to-file fallback (FR-12)
 
@@ -1048,14 +1063,20 @@ ASVS: OWASP ASVS **5.0.0** (released 30 May 2025, [OWASP ASVS](https://owasp.org
 | Enroll | first run | Show fingerprint, wait for approval |
 | Sign in | all | Staff picker + PIN keypad |
 | Lock | all | Idle lock (PIN to unlock) |
-| Board | all | Bed grid with status and sync badges |
-| Bed sheet | all | Actions for one bed (admit / discharge / transfer / rename) |
+| Board | all | Ward map: beds grouped by bay, with a counts row and sync badges |
+| Bed panel | all | Actions, Tasks and Notes for one bed (admit / discharge / transfer / rename) |
 | Conflicts | charge, admin | Queue of open conflicts; resolve dialog |
 | Unplaced | clerk, nurse, charge, admin | Patients rejected by a resolution, waiting for a bed |
 | My changes | all | This device's events with state; save unsynced to file |
 | Recovery | charge, admin | Create export; import device file (admin); replay (admin) |
 | Audit | charge, admin | Filterable audit table; export |
-| Admin | admin | Devices, staff, ward beds, health |
+| Admin | admin | Devices, staff, Hospital (name, logo, accent, bays), ward beds, health |
+
+**Shell.** After sign-in every screen has a top bar (hospital logo and name, ward name, a status pill, the staff menu) and a side rail.
+- Side rail: Board, Unplaced, My changes, and Conflicts for charge and admin. More opens Recovery, Audit and Admin, by role.
+- Status pill: "Online · all sent" or "Offline · N not sent". Text and icon, never colour alone.
+- Staff menu: Lock and Sign out.
+- One notice line shows the most urgent notice, with "+N more" for the rest. Rank, most urgent first: idle sign-out warning, log fork or storage lost, server alert, server behind, offline, unsynced changes, clock skew, storage not persistent, update ready.
 
 ### 10.2 Component tree
 
@@ -1073,9 +1094,9 @@ ASVS: OWASP ASVS **5.0.0** (released 30 May 2025, [OWASP ASVS](https://owasp.org
       <SignInScreen>  <StaffPicker/> <PinPad/>
       <LockScreen>    <PinPad/>
       <BoardScreen>
-        <BoardFilters/>                 // All | Empty | Occupied | Conflict | Pending
+        <BoardFilters/>                 // counts row: N empty | N occupied | N conflict(s) | N not sent (tap to filter, tap again to clear)
         <BedGrid>  <BedCard/>×N         // status + occupant + SyncBadge
-        <BedSheet>  (native <dialog>)
+        <BedPanel>  (non-modal <dialog>, show())
           <AdmitForm/> <TransferPicker/> <RenameForm/> <DischargeConfirm/> <BedHistory/>
       <ConflictsScreen>  <ConflictCard/>×N  <ResolveDialog/>
       <UnplacedScreen>   <UnplacedRow/>×N   <AdmitForm/>
@@ -1093,8 +1114,8 @@ State ownership: `syncEngine` (plain TS, no React) owns Dexie, the outbox, SSE a
 
 ### 10.3 Key interaction flows
 
-- **Admit:** tap empty bed → sheet → label field (autofocus, visible label "Patient name label") → temp ID shown read-only ("ID: T-K3P-0008") → **Admit to bed 4**. The card shows Pending.
-- **Transfer:** occupied bed → **Move to another bed** → grid of empty beds only (occupied and conflicted beds are disabled with text) → tap → **Move Rowan Ashby to bed 9**.
+- **Admit:** tap empty bed → sheet → label field (autofocus, visible label "Patient name label") → temp ID shown read-only ("ID: T-K3P-0008") → **Admit to bed 4**. The card shows Not sent until the ward server confirms it.
+- **Transfer:** occupied bed → **Move bed** → grid of empty beds only (occupied and conflicted beds are disabled with text) → tap → **Move Rowan Ashby to bed 9**.
 - **Discharge:** occupied bed → **Discharge** → confirm dialog *"Discharge Rowan Ashby from bed 4?"* with **Discharge** / **Keep in bed**.
 - **Resolve:** Conflicts → card shows bed, each candidate's label, temp ID, device label, staff ID and device time → choose **Keep this patient** on one, or **Keep neither** → confirm *"Keep Imani Calloway in bed 4? Rowan Ashby will move to Unplaced."*
 
@@ -1102,13 +1123,17 @@ There is no drag-and-drop anywhere (WCAG 2.5.7).
 
 ### 10.4 States per bed card
 
+The ward map groups tiles by bay, a display-only grouping set in Admin → Hospital (FR-16); beds in no bay sit under "Other beds", and with no bays there is one "All beds" group. A counts row above it reads like "8 occupied", "3 empty", "1 conflict", "1 not sent". Each tile has a large bed number (`text-xl`) and at most one meta line. A dashed outline means empty or not sent, a red outline with a tint means conflict, and a ring means the bed is open in the side panel.
+
 | State | Visual (never colour alone) | Accessible name |
 |---|---|---|
-| Empty | Light surface, "Empty" text | "Bed 4, empty" |
-| Occupied, confirmed | Solid border, label in large type | "Bed 4, Rowan Ashby, confirmed" |
-| Occupied, pending | Dashed border + clock icon + "Pending" | "Bed 4, Rowan Ashby, pending, not yet confirmed by ward server" |
-| Conflict | 4 px border, warning triangle, "Conflict: 2 patients" | "Bed 4, conflict: 2 patients, charge nurse must choose" |
-| Pending discharge/transfer out | Strike-through label + "Pending" | "Bed 4, Rowan Ashby, pending discharge" |
+| Empty | Dashed outline, "Empty" text | "Bed 4, empty" |
+| Occupied, confirmed | Solid border, large bed number | "Bed 4, Rowan Ashby, confirmed" |
+| Occupied, not sent | Dashed border + clock icon + "Not sent" | "Bed 4, Rowan Ashby, not sent, not yet confirmed by ward server" |
+| Conflict | Red outline and tint, warning triangle, "Conflict: 2 patients" | "Bed 4, conflict: 2 patients, charge nurse must choose" |
+| Discharge/transfer out not sent | Strike-through label + "Not sent" | "Bed 4, Rowan Ashby, not sent: move or discharge" |
+
+**Bed panel.** Tapping a tile opens a side panel; below 900 px it is a bottom sheet. Tabs: Tasks and "Notes · N". The add forms ("Add a task", "Add a note") stay closed until tapped.
 
 ### 10.5 Accessibility (WCAG 2.2 AA) and glove-friendly touch
 
@@ -1125,7 +1150,7 @@ There is no drag-and-drop anywhere (WCAG 2.5.7).
 
 ### 10.6 Empty, error and offline states, and UX copy
 
-Terms are used the same way everywhere: **Pending**, **Confirmed**, **Conflict**, **Not kept**, **Not applied**, **Failed**, **Unplaced**, **Ward server**.
+Terms are used the same way everywhere: **Pending** (the board says "Not sent"; My changes says "Pending: not yet sent"), **Confirmed**, **Conflict**, **Not kept**, **Not applied**, **Failed**, **Unplaced**, **Ward server**.
 
 | Context | Copy |
 |---|---|
@@ -1155,11 +1180,11 @@ Copy rules: verbs on buttons, name the patient and bed in confirmations, no "Are
 | Heading | Decision |
 |---|---|
 | Visual theme & atmosphere | Calm, clinical, high-contrast working tool. Dense but scannable grid. No decorative imagery, no gradients, no brand mimicry |
-| Color palette & roles | Semantic tokens only: `--surface`, `--surface-raised`, `--text`, `--text-muted`, `--border`, `--focus`, `--status-occupied`, `--status-pending`, `--status-conflict`, `--status-error`. Values in `apps/web/src/styles/tokens.css`, contrast-checked on white and on the raised surface: text 17.9:1, muted 7.6:1, border 4.8:1, occupied `#0E7490` 5.4:1, pending `#92400E` 7.1:1, conflict/error `#B91C1C` 6.5:1. The starting primary `#0891B2` was only 3.7:1, so it was darkened. Each status also has an icon and text |
+| Color palette & roles | "Clinical calm" tokens in `apps/web/src/styles/tokens.css`: `--color-page` `#f6f5f1`, `--color-surface` `#ffffff`, `--color-surface-raised` `#efede7`, `--color-text` `#1c2430` (14.3:1 on page), `--color-text-muted` `#4f5764` (6.7:1), `--color-border` `#858a93` (3.2:1, WCAG 1.4.11), `--color-status-pending` `#8a3b0c` (7.7:1 on white) with `--color-status-pending-bg`, `--color-status-conflict` `#b42318` (6.6:1) with `--color-status-conflict-bg`, `--color-status-error`, `--color-focus`, `--color-status-occupied`. Each status also has an icon and text. **Accent rule:** `--color-accent` is the hospital's colour, set at run time with `style.setProperty` (the CSP is unchanged). The tablet applies a saved accent only if it is at least 4.5:1 on white, and the server refuses one that is not. The admin picks the colour from the logo and it is darkened until it passes. Conflict red, pending amber and the empty outline are never brandable |
 | Typography rules | System font stack (`system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`), no web-font fetch (SEC-3, offline). Body 18 px, bed label 22 px semibold, line-height 1.4, tabular numerals for bed numbers and times |
-| Component stylings | Native elements + Tailwind classes; one button style per role (primary, secondary, destructive); 8 px radius; 2 px borders |
-| Layout principles | Bed grid: 2 columns at < 600 px, 4 at ≥ 768 px, 6 at ≥ 1200 px; 4 px spacing scale; top bar 56 px |
-| Depth & elevation | Flat; sheets use a scrim plus one shadow level |
+| Component stylings | Native elements + Tailwind classes; one button style per role (primary, secondary, destructive); rounded-xl; 1 px borders on tiles, dashed or 2 px borders for status |
+| Layout principles | Bed tiles fill each bay row (auto-fill, 10 rem minimum width); 4 px spacing scale; top bar at least 56 px |
+| Depth & elevation | Flat; the bed panel has no scrim, just one shadow level |
 | Do's and don'ts | Do: icon + text for every status. Don't: colour-only status, hover tooltips for essential info, toasts that vanish before they can be read (live region + persistent My changes instead) |
 | Responsive behavior | Portrait and landscape tablets, 1080p ward PC; safe-area insets on iPad |
 | Agent prompt guide | "Use tokens from `apps/web/src/styles/tokens.css`; min target 48 px; every status = icon + text; no network fonts." |
@@ -1402,7 +1427,7 @@ Order matches prd.md §10 and TASKS.md. Each milestone ends with tests passing, 
 | **M2 Ward server** | **M2a (done):** schema + migrations, append-only grants and triggers, canonical JSON, Ed25519 verify, push/pull, idempotency, ordering, hash chain, `verify-chain`. **M2b (done):** enrollment, admin approve/revoke, bootstrap CLI, PIN sign-in with lockout, sessions, CSRF, rate limits, backpressure, audit rows, SSE. **Moved to M3/M5:** staff and audit-view endpoints (M3, with their screens), clock-skew recording (SEC-28) and alerts (SEC-20) (M5) | INT-* pass; SEC-T-SIG/REPLAY/SIZE/TAMPER/ROLE pass; PERF-02 measured | Lock contention (low at 20 devices) |
 | **M3 Offline PWA** | **M3a (done):** Dexie stores, device key and signing, HLC, outbox write path, push with backoff, pull with chain check, SSE with resync and polling fallback, optimistic view, revoke wipe; tested against the real server. **M3b (done):** enroll, sign-in (online, then offline PIN verifier), idle lock, board, bed sheet (admit, move, rename, discharge), My changes with encrypted save-to-file, unsynced counter, banners, Admin (devices, staff, ward beds), Audit view, service worker with update prompt; server staff and audit-view endpoints and `disabledStaff`. **Moved:** Conflicts, Unplaced and Recovery screens and audit export to M4 (with FR-7/FR-11); board filters, per-ward lock time and clock-skew banner to M5. **M3c (done):** Playwright on Chromium, Firefox and WebKit: E2E-02/03/04/07/08 (E2E-07 save only; import is M4), A11Y-03 target size, PERF-01/03/05/06 measured; `e2e` CI job. E2E-04 runs the outage for seconds, not a mocked 30 min. **Still manual:** the real-iPad rows of §8.2 and PERF on the reference tablet (an iPad is needed). Full list: Dexie stores, sync engine, optimistic view, board UI, bed sheet, persist request, unsynced counter, save-to-file, SW + update prompt, enrollment and sign-in screens, offline credential | E2E-02/03/04/07/08 pass on Chromium/Firefox/WebKit; real iPad test of §8.2 rows recorded; PERF-01/03/05 measured | **iOS storage behaviour** (highest risk), Ed25519 non-extractable key persistence on Safari |
 | **M4 Conflicts + export** | **M4a (done):** Conflicts screen (charge/admin; each candidate's label, temp ID, staff, tablet, tablet time), resolve dialog with `candidatesSeen`, Unplaced screen with re-admit under the same temp ID (E13), plain-language outcome reasons in My changes, a "Choose who stays" button on a conflict bed; E2E-01 in both reconnect orders and E2E-05 on all three browsers. **M4b (done):** recovery export JSON+CSV in `.wdbx` from one shared builder (server, or the tablet's own log when the server is down), `exports` table (approved 2026-11-12; insert-only for the app), decrypt CLI, encrypted audit export, admin queue import of a saved tablet file (a revoked tablet's key still verifies its own events); Recovery screen with the open-conflict warning; E2E-06, E2E-07 import and UNIT-EXPORT on all three browsers. **Moved to M5:** recovery replay from a device (§11.4), with the backup/restore drill. Full list: Conflicts screen, resolve dialog, Unplaced, recovery export JSON+CSV in `.wdbx`, decrypt CLI, queue import | E2E-01 (both orders), E2E-05, E2E-06 pass; UNIT-EXPORT pass | Clinician acceptance of the human-resolve flow is untested (prd.md §9) |
-| **M5 Hardening** | **M5a (done):** `deploy/Dockerfile` (server: Node 22.23.4 slim, non-root, read-only, npm removed; web: Caddy 2.11.9 serving the build), `compose.yaml` stack (Caddy, server, migrate, Postgres, demo step-ca; internal networks; secrets files; test DB behind the `test` profile), TLS 1.3 only with the §9.3 headers, Pino JSON logs with redaction, clock skew (SEC-28), `/alerts` and `/admin/health` (SEC-20), RB-TLS and alert runbooks, `images` CI job (build + Trivy). Caddy 2.11.9 is a dated exception to the 14-day rule (approved 2026-11-12); one unfixed x/net finding is excepted until 2026-12-12 in `.trivyignore.yaml`. **M5b (done):** encrypted table-level backups every 15 min with retention, `restore` service and timed drill (RB-BACKUP), verify-chain at boot and hourly with CHAIN_BREAK and BACKUP_STALE alerts, recovery replay with tablet Recovery mode and the server's `SERVER_BEHIND` guard, 30 s request timeout on tablets, Toxiproxy FI-01–05 (`pnpm e2e:faults`, Chromium, `e2e-faults` CI job). E2E-04 and FI-05 restart the server process, not `docker compose restart`. The server now closes every connection on shutdown (`forceCloseConnections`): a keep-alive connection busy at close time held `close()` open for the 72 s keep-alive timeout (found as a flaky test; in production `docker stop` would have killed it after 10 s). Seeding 100k events into the demo stack took 65 min, while a 300-event batch on the same 100k-row table took 1.6 s; the cause is NOT VERIFIED. **M5c (done):** per-ward idle lock (`idleLockMinutes` on `WARD_CONFIGURED`, E2E-08b), board filters, A11Y-01 axe and A11Y-02 keyboard-only E2E-01 (`@axe-core/playwright` 4.14.0), SEC-T map completed with `deploy/check-tls.sh` (TLS 1.3 only, headers, redirect; CI `images` job), project Semgrep rules, `Cache-Control: no-store` on the API, ASVS 5.0.0 L2 chapter review and Top 10:2025 review (`docs/security/asvs-l2.md`), threat-model review (§9.1 corrected). Fixed on the way: bed cards failed WCAG 2.5.3, and the HTTP redirect dropped a non-default port. **Still open:** manual screen-reader pass, real-iPad checks, RB-TLS and RB-NET drills on real hardware. (Nightly random-seed runs, RB-NET and the PR checklist were added 2026-11-13; SIM-01/02 on 2026-11-15.) **Fixed after the v1 review (2026-11-16):** offline sign-in when the server cannot check the PIN; pushes held after a restore until an admin finishes recovery; `BACKUP_DONE` written only after the file is, and `deploy/copy-backups.sh` for the off-host copy; `unplaced` in the recovery export; refused changes re-importable and dismissable; atomic PIN lockout and a sign-in rate limit; events only from staff who signed in on the tablet. Full list: Caddy + step-ca + TLS runbook, CSP/headers, rate limits, alerts, backups/restore, ransomware replay, Toxiproxy suite, ASVS L2 review, a11y pass, threat model review | All SEC-T-*, FI-*, A11Y-* pass; SIM-03/04 pass; restore drill and RB-TLS drill done and timed; security.md checklist ticked | CA setup mistakes; MDM availability for the demo |
+| **M5 Hardening** | **M5a (done):** `deploy/Dockerfile` (server: Node 22.23.4 slim, non-root, read-only, npm removed; web: Caddy 2.11.9 serving the build), `compose.yaml` stack (Caddy, server, migrate, Postgres, demo step-ca; internal networks; secrets files; test DB behind the `test` profile), TLS 1.3 only with the §9.3 headers, Pino JSON logs with redaction, clock skew (SEC-28), `/alerts` and `/admin/health` (SEC-20), RB-TLS and alert runbooks, `images` CI job (build + Trivy). Caddy 2.11.9 is a dated exception to the 14-day rule (approved 2026-11-12); since 2026-12-21 Caddy 2.11.9 is rebuilt from source with Go 1.27.5 and patched x/net and compress (no Caddy release has the fixes yet; drop the build stage once one does), the server image installs Debian security updates at build time, and `.trivyignore.yaml` is empty. **M5b (done):** encrypted table-level backups every 15 min with retention, `restore` service and timed drill (RB-BACKUP), verify-chain at boot and hourly with CHAIN_BREAK and BACKUP_STALE alerts, recovery replay with tablet Recovery mode and the server's `SERVER_BEHIND` guard, 30 s request timeout on tablets, Toxiproxy FI-01–05 (`pnpm e2e:faults`, Chromium, `e2e-faults` CI job). E2E-04 and FI-05 restart the server process, not `docker compose restart`. The server now closes every connection on shutdown (`forceCloseConnections`): a keep-alive connection busy at close time held `close()` open for the 72 s keep-alive timeout (found as a flaky test; in production `docker stop` would have killed it after 10 s). Seeding 100k events into the demo stack took 65 min, while a 300-event batch on the same 100k-row table took 1.6 s; the cause is NOT VERIFIED. **M5c (done):** per-ward idle lock (`idleLockMinutes` on `WARD_CONFIGURED`, E2E-08b), board filters, A11Y-01 axe and A11Y-02 keyboard-only E2E-01 (`@axe-core/playwright` 4.14.0), SEC-T map completed with `deploy/check-tls.sh` (TLS 1.3 only, headers, redirect; CI `images` job), project Semgrep rules, `Cache-Control: no-store` on the API, ASVS 5.0.0 L2 chapter review and Top 10:2025 review (`docs/security/asvs-l2.md`), threat-model review (§9.1 corrected). Fixed on the way: bed cards failed WCAG 2.5.3, and the HTTP redirect dropped a non-default port. **Still open:** manual screen-reader pass, real-iPad checks, RB-TLS and RB-NET drills on real hardware. (Nightly random-seed runs, RB-NET and the PR checklist were added 2026-11-13; SIM-01/02 on 2026-11-15.) **Fixed after the v1 review (2026-11-16):** offline sign-in when the server cannot check the PIN; pushes held after a restore until an admin finishes recovery; `BACKUP_DONE` written only after the file is, and `deploy/copy-backups.sh` for the off-host copy; `unplaced` in the recovery export; refused changes re-importable and dismissable; atomic PIN lockout and a sign-in rate limit; events only from staff who signed in on the tablet. Full list: Caddy + step-ca + TLS runbook, CSP/headers, rate limits, alerts, backups/restore, ransomware replay, Toxiproxy suite, ASVS L2 review, a11y pass, threat model review | All SEC-T-*, FI-*, A11Y-* pass; SIM-03/04 pass; restore drill and RB-TLS drill done and timed; security.md checklist ticked | CA setup mistakes; MDM availability for the demo |
 | **M6 v2** | **M6a (done):** `TASK_CREATED`/`TASK_COMPLETED` (all roles), reducer rules, free-text policy with `looksLikeIdentifier`, PB-01/PB-03 extended with task steps (weighted so double completions occur), Tasks panel in every bed sheet (add with optional due time and staff ID, mark done), task and overdue counts on bed cards inside the accessible name, E2E on three browsers. **M6b (done):** `HANDOFF_NOTE_ADDED` (nurse, charge, admin), notes tied to the occupant when written, last 5 per bed, Handoff notes section in the bed sheet, PB-01/PB-03 extended with notes, server role test, E2E on three browsers. Bed cards show the note count (added after M6b). PB-01/PB-03 also reconfigure the ward (the admin device sets 1 to 7 beds, as the Admin screen does), so removing beds under live patients, tasks and notes is covered; planted bugs where a removed bed keeps its notes or an open task are both caught. | New property tests extend PB-01/03; security.md updated (SEC-30) | Free-text notes may pull in clinical data; needs policy before build |
 
 ---
