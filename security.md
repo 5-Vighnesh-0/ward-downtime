@@ -82,6 +82,7 @@ Use STRIDE per component (client, sync API, server, database, export, deploy) an
 - SEC-30: Threat model and this document updated with each architecture change.
 - SEC-31: Security tests: auth bypass, role escalation, replayed event, forged signature, oversized payload, tampered log.
 - SEC-32: Logo uploads are admin only, at most 200 KB and 1024 × 1024 px, and accepted only when the file's own bytes are a PNG or JPEG (never SVG). The logo is served as a `data:` URL, so the CSP is unchanged. Every branding change is audited (`BRANDING_CHANGED`).
+- SEC-33: Demo mode (FR-17) safeguards. The server refuses to start in demo mode unless the ward name starts with "Demo" and logs a warning when it does start. Demo routes (one-tap sign-in, scheduled jobs) answer 404 outside demo mode. In demo mode, actions that could lock other visitors out are refused: revoking tablets, disabling staff or changing roles, PIN resets, branding changes, recovery import and end. Scheduled-job routes need `Authorization: Bearer <CRON_SECRET>`. Synthetic data only, wiped and reseeded every night.
 
 ## 5. Residual risks (state them honestly)
 
@@ -90,6 +91,7 @@ Use STRIDE per component (client, sync API, server, database, export, deploy) an
 - A compromised device with a valid key can still submit valid-looking events until revoked; the audit trail and charge-nurse review are the control.
 - Local CA setup mistakes can break the secure context and disable offline features.
 - v2 free text: the identifier check cannot stop someone typing clinical details or names in plain words. The warning on the form and staff training are the control.
+- Hosted demo (FR-17): request limits are kept in memory per server copy, so a client spread across copies gets a few times the limit. Patient labels and notes typed by anonymous visitors are public until the nightly reset; the identifier check still applies.
 
 ## 6. Verification checklist
 
