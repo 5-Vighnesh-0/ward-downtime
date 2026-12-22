@@ -963,6 +963,19 @@ Actors from security.md §3: passer-by/lost tablet (PB), insider (IN), LAN attac
 | D | RW encrypts the host | Segmentation, no inbound internet, encrypted off-box backups, device-held log (§11.4) | Outage until rebuild |
 | E | Container escape | Non-root, read-only, `no-new-privileges` | Kernel zero-day |
 
+**Hosted demo (Vercel function + Neon Postgres, FR-17)**
+
+A public copy with synthetic data only, separate from any ward. New actor: anonymous visitor (AV). Controls: §9.11 (SEC-33).
+
+| STRIDE | Threat | Control | Residual |
+|---|---|---|---|
+| S | AV signs in as any role | Accepted: that is the demo. Requests still need the tablet's own key and a session | Demo staff are shared, so entries do not identify a person |
+| T | A wrong connection string makes the reset wipe a ward | The reset refuses a database that is neither empty nor the demo; the ward name must start with "Demo"; `main.ts` has no demo mode | None known |
+| R | AV denies an action | Every action is audited with the device ID, as on a ward | Visitors are anonymous, and the nightly reset deletes the audit log |
+| I | AV types personal details that others can read | Identifier check, fixed tablet label, nightly reset | Plain-word details are public until the reset |
+| D | AV floods the log or locks others out | 60 requests an hour for enrollment and sign-in, 20,000-entry limit, blocked actions, nightly reset | Limits count per server copy; a full log refuses changes until the reset |
+| E | Someone else starts the scheduled jobs | `CRON_SECRET`; the routes exist only on production | Preview deployments hold the same database credentials, so anyone who can push a branch is trusted |
+
 This table is updated in the same PR as any architecture change (SEC-30, PR template checkbox).
 
 ### 9.2 Keys and device enrollment (SEC-4, SEC-8)
