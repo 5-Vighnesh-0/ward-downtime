@@ -32,15 +32,23 @@ async function leaveData(): Promise<void> {
   const d = await addDevice(app_.pool);
   await sessionCookie(app_.pool, 'S-0001', d.deviceId);
   const out = await appendBatch(app_.db, d.deviceId, [admitOn(d, 1)]);
-  expect(out).toMatchObject({ ok: true, headSeq: 1 });
+  expect(out).toMatchObject({ ok: true, results: [{ status: 'appended' }] });
 }
 
 const counts = () =>
   owner.query(`SELECT (SELECT count(*) FROM events) AS events, (SELECT count(*) FROM audit_log) AS audit, (SELECT count(*) FROM sessions) AS sessions,
     (SELECT count(*) FROM devices) AS devices, (SELECT count(*) FROM staff) AS staff, (SELECT last_seq FROM log_head) AS head`).then((r) => r.rows[0]);
 
+/** Resolves once some connection waits for a lock on `table`. */
+const waiting = (table: string) =>
+  vi.waitFor(async () => {
+    const { rows } = await owner.query('SELECT 1 FROM pg_locks WHERE NOT granted AND relation = $1::regclass', [table]);
+    expect(rows.length).toBeGreaterThan(0);
+  }, 3000);
+
 describe('resetDemo', () => {
   it('replaces everything with the demo ward', async () => {
+    await resetDemo(owner, ownerDb, 'Demo Ward');
     await leaveData();
     await resetDemo(owner, ownerDb, 'Demo Ward');
 
@@ -79,7 +87,78 @@ describe('resetDemo', () => {
     expect(before).toMatchObject({ events: '1', staff: '1', head: '1' });
   });
 
+  it('refuses a database in use that is not the demo, whatever the ward name says (SEC-33)', async () => {
+    await leaveData();
+    const before = await counts();
+    await expect(resetDemo(owner, ownerDb, 'Demo Ward')).rejects.toThrow(/not the demo/);
+    await owner.query("INSERT INTO ward_settings (id, hospital_name) VALUES (1, 'Another Hospital')");
+    await expect(resetDemo(owner, ownerDb, 'Demo Ward')).rejects.toThrow(/not the demo/);
+    expect(await counts()).toEqual(before);
+  });
+
+  it('loads into a database with no tables yet', async () => {
+    const name = 'wdb_demo_empty';
+    await owner.query(`DROP DATABASE IF EXISTS ${name}`);
+    await owner.query(`CREATE DATABASE ${name}`);
+    const empty = createDb(OWNER_URL.replace(/wdb_test$/, name));
+    try {
+      await resetDemo(empty.pool, empty.db, 'Demo Ward');
+      expect(await verifyChain(empty.db)).toMatchObject({ ok: true, headSeq: 7 });
+    } finally {
+      await empty.pool.end();
+      await owner.query(`DROP DATABASE ${name}`);
+    }
+  });
+
+  it('tries again when a push at the same moment deadlocks with it', async () => {
+    await resetDemo(owner, ownerDb, 'Demo Ward');
+    const push = await app_.pool.connect(); // locks devices first, then events, like appendBatch
+    try {
+      await push.query('BEGIN');
+      await push.query('SELECT 1 FROM devices FOR UPDATE');
+      const done = resetDemo(owner, ownerDb, 'Demo Ward').then(() => 'reset', (e: unknown) => e);
+      await waiting('devices'); // the reset holds events and waited first, so Postgres picks it as the one to abort
+      await push.query('SELECT 1 FROM events LIMIT 1');
+      await push.query('COMMIT');
+      expect(await done).toBe('reset');
+    } finally {
+      push.release();
+    }
+    expect(await verifyChain(ownerDb)).toMatchObject({ ok: true, headSeq: 7 });
+  });
+
+  it('gives up after 3 deadlocks, and at once on any other error', async () => {
+    const tx = vi.spyOn(ownerDb, 'transaction');
+    try {
+      tx.mockRejectedValue(Object.assign(new Error('failed query'), { cause: { code: '40P01' } }));
+      await expect(resetDemo(owner, ownerDb, 'Demo Ward')).rejects.toThrow('failed query');
+      expect(tx).toHaveBeenCalledTimes(3);
+      tx.mockClear();
+      tx.mockRejectedValue(new Error('other'));
+      await expect(resetDemo(owner, ownerDb, 'Demo Ward')).rejects.toThrow('other');
+      expect(tx).toHaveBeenCalledTimes(1);
+    } finally {
+      tx.mockRestore();
+    }
+  });
+
+  it('is not tampering to a chain check that starts while it runs (SEC-10)', async () => {
+    await resetDemo(owner, ownerDb, 'Demo Ward');
+    const c = await owner.connect();
+    try {
+      await c.query('BEGIN');
+      await c.query("TRUNCATE events; UPDATE log_head SET last_seq = 0, last_hash = decode(repeat('00', 32), 'hex')");
+      const check = verifyChain(app_.db);
+      await waiting('events');
+      await c.query('COMMIT');
+      expect(await check).toMatchObject({ ok: true, headSeq: 0 });
+    } finally {
+      c.release();
+    }
+  });
+
   it('keeps the old data when the new data cannot be loaded', async () => {
+    await resetDemo(owner, ownerDb, 'Demo Ward');
     await leaveData();
     const before = await counts();
     await owner.query('ALTER TABLE ward_settings ADD CONSTRAINT test_refuse CHECK (false) NOT VALID');
@@ -117,6 +196,42 @@ describe('scheduled jobs (SEC-33)', () => {
       expect(chain.json()).toMatchObject({ ok: true });
     } finally {
       await app.close();
+    }
+  });
+
+  it('a reset ends the open streams, which still follow the old log', async () => {
+    await resetDemo(owner, ownerDb, 'Demo Ward');
+    const d = await addDevice(app_.pool);
+    const cookie = await sessionCookie(app_.pool, 'S-0903', d.deviceId);
+    const app = buildApp(app_.db, { ...opts, demo: true, onDemoReset: () => resetDemo(owner, ownerDb, 'Demo Ward') });
+    try {
+      const base = await app.listen({ host: '127.0.0.1', port: 0 });
+      const stream = await fetch(`${base}/api/v1/stream`, { headers: { cookie }, signal: AbortSignal.timeout(3000) });
+      expect((await app.inject({ method: 'GET', url: JOBS[0] ?? '', headers: { authorization: 'Bearer test-secret' } })).statusCode).toBe(200);
+      await stream.text(); // resolves only once the server ends the stream
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('a broken chain shows on every server copy until the next reset', async () => {
+    await resetDemo(owner, ownerDb, 'Demo Ward');
+    const make = () => buildApp(app_.db, { ...opts, demo: true, onDemoReset: () => resetDemo(owner, ownerDb, 'Demo Ward') });
+    const [a, b] = [make(), make()];
+    const codes = async (app: typeof a) => {
+      const d = await addDevice(app_.pool);
+      const cookie = await sessionCookie(app_.pool, 'S-0901', d.deviceId);
+      return (await app.inject({ method: 'GET', url: '/api/v1/alerts', headers: { cookie } })).json().alerts;
+    };
+    try {
+      await owner.query('UPDATE log_head SET last_seq = 5');
+      expect(await a.checkChain()).toMatchObject({ ok: false });
+      for (const app of [a, b]) expect(await codes(app)).toEqual([{ code: 'CHAIN_BREAK', detail: 'log entry 8 does not verify' }]);
+      expect((await b.inject({ method: 'GET', url: JOBS[0] ?? '', headers: { authorization: 'Bearer test-secret' } })).statusCode).toBe(200);
+      for (const app of [a, b]) expect(await codes(app)).toEqual([]);
+    } finally {
+      await a.close();
+      await b.close();
     }
   });
 
@@ -169,6 +284,41 @@ describe('Vercel entry (FR-17)', () => {
       vi.unstubAllEnvs();
       server.closeAllConnections();
       await new Promise((done) => server.close(done));
+    }
+  });
+
+  it('survives a database connection lost in the middle of a request', async () => {
+    for (const [k, v] of Object.entries(ENTRY_ENV)) vi.stubEnv(k, v);
+    const { default: handler } = await import('../src/vercel.ts');
+    const server = createServer((req, res) => void handler(req, res));
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const block = await owner.connect();
+    try {
+      await fetch(`${base}/api/v1/branding`);
+      await block.query('BEGIN; LOCK TABLE events');
+      const check = fetch(`${base}/api/v1/cron/verify-chain`, { headers: { authorization: 'Bearer test-secret' } });
+      await waiting('events');
+      await owner.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'vercel-entry'");
+      expect((await check).status).toBe(500); // vitest fails the run if the lost connection also raises an unhandled error
+      await block.query('ROLLBACK');
+      expect((await fetch(`${base}/api/v1/branding`)).status).toBe(200);
+    } finally {
+      await block.query('ROLLBACK');
+      block.release();
+      vi.unstubAllEnvs();
+      server.closeAllConnections();
+      await new Promise((done) => server.close(done));
+    }
+  });
+
+  it('starts only as the demo', async () => {
+    for (const [k, v] of Object.entries({ ...ENTRY_ENV, WDB_DEMO: 'true' })) vi.stubEnv(k, v);
+    vi.resetModules();
+    try {
+      await expect(import('../src/vercel.ts')).rejects.toThrow('WDB_DEMO must be 1');
+    } finally {
+      vi.unstubAllEnvs();
     }
   });
 

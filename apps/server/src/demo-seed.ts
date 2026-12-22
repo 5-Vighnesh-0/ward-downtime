@@ -55,8 +55,29 @@ function plainLogoPng(): Buffer {
  */
 export async function resetDemo(owner: pg.Pool, ownerDb: Db, ward: string): Promise<void> {
   assertDemoWard(ward); // first: never wipe a ward server
+  await assertDemoDatabase(owner);
   await runMigrations(drizzle(owner));
-  await ownerDb.transaction(seed);
+  // A push locks these tables in another order, so the two can deadlock and Postgres may abort this side. Reordering the
+  // TRUNCATE would only move the deadlock to session checks.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await ownerDb.transaction(seed);
+    } catch (e) {
+      const { code, cause } = e as { code?: string; cause?: { code?: string } };
+      if (attempt === 3 || (code ?? cause?.code) !== '40P01') throw e;
+    }
+  }
+}
+
+/** SEC-33: the ward name is only a setting. Refuse a database in use that this function did not load itself. */
+async function assertDemoDatabase(owner: pg.Pool): Promise<void> {
+  // Before the first migration there are no tables, and an old schema has no ward_settings.
+  const any = async (table: string, where = 'true') => {
+    const { rows } = await owner.query('SELECT to_regclass($1) IS NOT NULL AS found', [table]);
+    return rows[0].found && (await owner.query(`SELECT 1 FROM ${table} WHERE ${where} LIMIT 1`)).rows.length > 0;
+  };
+  if (await any('ward_settings', `hospital_name = '${DEMO_HOSPITAL}'`)) return;
+  if ((await any('staff')) || (await any('events'))) throw new Error('This database is in use and is not the demo: reset refused (SEC-33)');
 }
 
 async function seed(db: Db): Promise<void> {
