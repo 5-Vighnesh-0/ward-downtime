@@ -1,7 +1,10 @@
 // FR-17, SEC-33: demo seed, nightly reset and scheduled jobs.
 import { execFileSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { scanText } from '../../../tools/src/synthetic-check.ts';
@@ -164,6 +167,23 @@ describe('Vercel entry (FR-17)', () => {
       vi.unstubAllEnvs();
       server.closeAllConnections();
       await new Promise((done) => server.close(done));
+    }
+  });
+
+  it('only a production build migrates the database, which previews share', () => {
+    const script = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8')).scripts['vercel-build'] as string;
+    const bin = mkdtempSync(join(tmpdir(), 'wdb-build-'));
+    try {
+      writeFileSync(join(bin, 'pnpm'), '#!/bin/sh\necho "$* url=$DATABASE_URL"\n'); // stands in for pnpm: prints the steps
+      chmodSync(join(bin, 'pnpm'), 0o755);
+      const build = (env: Record<string, string>) =>
+        execFileSync('/bin/sh', ['-c', script], { encoding: 'utf8', env: { PATH: bin, DATABASE_URL_UNPOOLED: 'direct', ...env } }).trim().split('\n');
+      const steps = ['--filter @wdb/web build url=', '--filter @wdb/server build:vercel url='];
+      expect(build({ VERCEL_ENV: 'production' })).toEqual([...steps, '--filter @wdb/server migrate url=direct']);
+      expect(build({ VERCEL_ENV: 'preview' })).toEqual(steps);
+      expect(build({})).toEqual(steps);
+    } finally {
+      rmSync(bin, { recursive: true });
     }
   });
 
