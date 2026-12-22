@@ -14,7 +14,7 @@ import { browserNet, offlineSwitch, request } from './sync/device.ts';
 import { SyncEngine } from './sync/engine.ts';
 import { applyAccent, loadBranding, NO_BRANDING, refreshBranding } from './ui/branding.ts';
 import { sortNotices, type NoticeKey } from './ui/notices.ts';
-import { Button, LiveRegion, NoticeLine, useEngine } from './ui/kit.tsx';
+import { Button, LiveRegion, NoticeLine, useEngine, useFocusHeading } from './ui/kit.tsx';
 
 const db = openDb();
 const demoSwitch = offlineSwitch(browserNet()); // FR-17: only the demo ever switches it
@@ -217,6 +217,8 @@ function Ready({ engine, branding, showBranding }: { engine: SyncEngine; brandin
   useEffect(() => {
     if (demo && locked) void engine.signOut().finally(() => setLocked(false));
   }, [demo, locked, engine]);
+
+  useFocusHeading(session && !locked ? 'board' : null); // the screens in Access.tsx do this themselves
 
   if (s.alert === 'DEVICE_REVOKED') return <main className="p-6 text-xl font-semibold">{copy.revoked}</main>;
   // Wait for the sign-out: its reply clears the session cookie, which must not hit the next sign-in's cookie.

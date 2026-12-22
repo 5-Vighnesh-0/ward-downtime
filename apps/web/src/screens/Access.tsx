@@ -5,12 +5,13 @@ import { copy } from '../copy.en.ts';
 import { checkOffline, saveCred } from '../sync/creds.ts';
 import type { Cred, WdbDb } from '../sync/db.ts';
 import { ApiError, demoSignIn, enroll, enrollDemo, enrollmentStatus, forgetDemoTablet, signIn, type Net } from '../sync/device.ts';
-import { Banner, Button, Field, PinPad } from '../ui/kit.tsx';
+import { Banner, Button, Field, PinPad, useFocusHeading } from '../ui/kit.tsx';
 
 const isIos = () => /iPad|iPhone/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const standalone = () => matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true;
 
 function Screen(p: { title: string; children: React.ReactNode }) {
+  useFocusHeading(p.title);
   return (
     <main className="mx-auto flex max-w-md flex-col gap-5 p-6">
       <h1 className="text-2xl font-semibold">{p.title}</h1>
@@ -100,11 +101,12 @@ async function demoFailure(db: WdbDb, e: unknown): Promise<string | undefined> {
 /** FR-17 demo first run: enrolls by itself, with no tablet name, code or admin. */
 export function DemoSetupScreen(p: { db: WdbDb; net: Net; branding: Branding; onReady: () => void }) {
   const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
   const running = useRef(false); // React runs effects twice in development; two enrolments would clash
   const start = async () => {
     if (running.current) return;
     running.current = true;
-    setError(undefined);
+    setBusy(true);
     try {
       await enrollDemo(p.db, p.net, p.branding);
       p.onReady();
@@ -112,6 +114,7 @@ export function DemoSetupScreen(p: { db: WdbDb; net: Net; branding: Branding; on
       setError(await demoFailure(p.db, e));
     }
     running.current = false;
+    setBusy(false);
   };
   useEffect(() => void start(), []);
   if (!error) return <StartingScreen />;
@@ -119,7 +122,7 @@ export function DemoSetupScreen(p: { db: WdbDb; net: Net; branding: Branding; on
     <Screen title={copy.demoFailedTitle}>
       <p role="alert">{error}</p>
       <Button variant="primary" wide onClick={start}>
-        {copy.tryAgain}
+        {busy ? copy.starting : copy.tryAgain}
       </Button>
     </Screen>
   );
@@ -130,6 +133,7 @@ function TryAs(p: { db: WdbDb; net: Net; onSignedIn: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const signInAs = async (role: 'nurse' | 'charge' | 'admin') => {
+    if (busy) return; // not `disabled`, which would drop keyboard focus
     setBusy(true);
     setError(undefined);
     try {
@@ -141,10 +145,10 @@ function TryAs(p: { db: WdbDb; net: Net; onSignedIn: () => void }) {
     setBusy(false);
   };
   return (
-    <fieldset className="flex flex-col gap-2">
+    <fieldset aria-busy={busy} className={`flex flex-col gap-2 ${busy ? 'opacity-50' : ''}`}>
       <legend className="mb-2 font-semibold">{copy.tryDemo}</legend>
       {(['nurse', 'charge', 'admin'] as const).map((role) => (
-        <Button key={role} variant="primary" wide disabled={busy} onClick={() => signInAs(role)}>
+        <Button key={role} variant="primary" wide onClick={() => signInAs(role)}>
           {copy.tryAs[role]}
         </Button>
       ))}
