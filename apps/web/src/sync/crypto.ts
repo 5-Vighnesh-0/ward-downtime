@@ -19,7 +19,14 @@ const toHex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).pad
 const fromHex = (hex: string) => Uint8Array.from(hex.match(/../g) ?? [], (h) => parseInt(h, 16));
 
 /** The private key is created non-extractable: it can sign, but script can never read it out. */
-export const newDeviceKey = () => crypto.subtle.generateKey({ name: 'Ed25519' }, false, ['sign', 'verify']) as Promise<CryptoKeyPair>;
+export async function newDeviceKey(triesLeft = 3): Promise<CryptoKeyPair> {
+  try {
+    return (await crypto.subtle.generateKey({ name: 'Ed25519' }, false, ['sign', 'verify'])) as CryptoKeyPair;
+  } catch (e) {
+    if (triesLeft <= 1) throw e;
+    return newDeviceKey(triesLeft - 1); // WebKit fails about 1 time in 100 with OperationError, and works on the next try
+  }
+}
 
 export const rawPublicKey = async (pair: CryptoKeyPair) => toBase64url(new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey)));
 
