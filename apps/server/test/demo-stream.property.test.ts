@@ -113,6 +113,7 @@ it('every stream gets every entry exactly once, in order, across two server copi
       }
     }),
     // WDB_PROP_SEED replays a failure or tries another seed, as in packages/shared/test/prop/fc.ts.
-    { seed: Number(process.env.WDB_PROP_SEED ?? 42), numRuns: 40 },
+    // The time limit ends a slow search for a smaller failing case before the test timeout, which would hide the seed.
+    { seed: Number(process.env.WDB_PROP_SEED ?? 42), numRuns: 40, interruptAfterTimeLimit: 60_000 },
   );
 }, 120_000);
