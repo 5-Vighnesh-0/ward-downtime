@@ -17,7 +17,9 @@ has() { if printf '%s\n' "$headers" | grep -q "$1"; then ok "$2"; else bad "$2";
 
 headers=$(headers_of /)
 has '^http/[0-9.]* 200' 'app shell answers 200'
-has '^strict-transport-security: max-age=31536000$' 'HSTS'
+# At least the ward's one year: Vercel's own default for *.vercel.app is longer and may win over vercel.json.
+hsts=$(printf '%s\n' "$headers" | sed -n 's/^strict-transport-security:.*max-age=\([0-9][0-9]*\).*/\1/p')
+if [ "${hsts:-0}" -ge 31536000 ]; then ok "HSTS (max-age=$hsts)"; else bad 'HSTS of at least one year'; fi
 has "^content-security-policy: default-src 'self'; script-src 'self';" 'CSP default-src and script-src self'
 has "^content-security-policy: .*frame-ancestors 'none'" 'CSP frame-ancestors none'
 has "^content-security-policy: .*object-src 'none'" 'CSP object-src none'
