@@ -12,6 +12,25 @@ export interface Net {
 
 export const browserNet = (): Net => ({ baseUrl: '', fetch: (input, init) => fetch(input, init), now: () => Date.now() });
 
+/** FR-17 demo "Go offline": every request fails, and those already open (the live stream) end, until switched back. */
+export function offlineSwitch(inner: Net): { net: Net; set: (offline: boolean) => void; offline: () => boolean } {
+  let cut = new AbortController();
+  const fetchIt: typeof fetch = async (input, init) => {
+    cut.signal.throwIfAborted();
+    const own = init?.signal;
+    // shortcut: without AbortSignal.any (Safari before 17.4) open requests are not cut, so ward tablets keep working there.
+    return inner.fetch(input, { ...init, signal: own ? (AbortSignal.any?.([own, cut.signal]) ?? own) : cut.signal });
+  };
+  return {
+    net: { ...inner, fetch: fetchIt },
+    set: (offline) => {
+      if (offline) cut.abort(new TypeError('offline (demo switch)'));
+      else if (cut.signal.aborted) cut = new AbortController();
+    },
+    offline: () => cut.signal.aborted,
+  };
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
@@ -93,10 +112,15 @@ export async function enrollmentStatus(db: WdbDb, net: Net): Promise<'pending' |
 }
 
 /** Online PIN sign-in, device-signed. The session cookie is HttpOnly; only who is signed in is stored here. */
-export async function signIn(db: WdbDb, net: Net, staffId: string, pin: string): Promise<{ staffId: string; role: Role; expiresAt: string }> {
+export const signIn = (db: WdbDb, net: Net, staffId: string, pin: string) => openSession(db, net, '/api/v1/sessions', { staffId, pin });
+
+/** FR-17 demo: one tap signs in as that role's demo staff member, without a PIN. */
+export const demoSignIn = (db: WdbDb, net: Net, role: 'nurse' | 'charge' | 'admin') => openSession(db, net, '/api/v1/demo/signin', { role });
+
+async function openSession(db: WdbDb, net: Net, path: string, body: unknown): Promise<{ staffId: string; role: Role; expiresAt: string }> {
   const { meta, pair } = await deviceKey(db);
-  const sig = await deviceSigHeader(meta.deviceId, pair.privateKey, 'POST', '/api/v1/sessions', net.now());
-  const res = await request(net, 'POST', '/api/v1/sessions', { staffId, pin }, { 'x-wdb-device-sig': sig });
+  const sig = await deviceSigHeader(meta.deviceId, pair.privateKey, 'POST', path, net.now());
+  const res = await request(net, 'POST', path, body, { 'x-wdb-device-sig': sig });
   const s = (await res.json()) as { staffId: string; role: Role; expiresAt: string };
   await db.session.put({ id: 'current', staffId: s.staffId, role: s.role, expiresAt: s.expiresAt });
   return s;

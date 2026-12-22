@@ -424,7 +424,7 @@ export class SyncEngine {
           this.#set({ online: true });
           void this.pull(); // also notices a server restored from an old backup (§11.4)
           void this.push(); // §5.6: push immediately when the stream opens
-          await this.#read(res.body);
+          if (await this.#read(res.body)) continue;
         }
       } catch {
         if (signal.aborted) return;
@@ -449,7 +449,8 @@ export class SyncEngine {
     }
   }
 
-  async #read(body: ReadableStream<Uint8Array>): Promise<void> {
+  /** Reads until the stream ends. True when the server closed it on purpose (FR-17): reopen at once, not a failure. */
+  async #read(body: ReadableStream<Uint8Array>): Promise<boolean> {
     const reader = body.getReader();
     const text = new TextDecoder();
     let buffer = '';
@@ -462,15 +463,16 @@ export class SyncEngine {
     try {
       for (;;) {
         const { value, done } = await reader.read();
-        if (done) return;
+        if (done) return false;
         heard = this.#net.now();
         const { frames, rest } = parseSse(buffer + text.decode(value, { stream: true }));
         buffer = rest;
         for (const f of frames) {
           if (f.event === 'resync') {
             await this.pull();
-            return;
+            return false;
           }
+          if (f.event === 'reconnect') return true;
           if (f.event !== 'appended') continue;
           if ((await this.apply([JSON.parse(f.data) as LedgerEntry])) === 'gap') await this.pull();
         }
