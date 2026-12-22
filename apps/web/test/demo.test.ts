@@ -1,5 +1,6 @@
 // FR-17 hosted demo on the tablet: one-tap sign-in, the Go offline switch and planned stream closes.
-import { afterEach, describe, expect, it } from 'vitest';
+import { getEventListeners } from 'node:events';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Dexie } from 'dexie';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -24,6 +25,7 @@ let engine: SyncEngine | undefined;
 afterEach(() => {
   engine?.stop();
   engine = undefined;
+  vi.restoreAllMocks();
 });
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -96,6 +98,23 @@ describe('offlineSwitch', () => {
     expect(calls[0]?.signal?.aborted).toBe(true);
   });
 
+  it('ends open requests where AbortSignal.any loses its signal (WebKit garbage-collects it)', async () => {
+    vi.spyOn(AbortSignal, 'any').mockImplementation(() => new AbortController().signal);
+    const { net, calls } = fakeNet({ 'GET /x': () => json(200, {}) });
+    const sw = offlineSwitch(net);
+    const own = new AbortController();
+    await sw.net.fetch('http://demo.test/x', { signal: own.signal });
+    sw.set(true);
+    expect(calls[0]?.signal?.reason).toEqual(new TypeError('offline (demo switch)'));
+    expect(getEventListeners(own.signal, 'abort')).toHaveLength(0); // nothing left behind on a long-lived signal
+  });
+
+  it('passes on a caller’s signal that has already aborted, with its reason', async () => {
+    const { net, calls } = fakeNet({ 'GET /x': () => json(200, {}) });
+    await offlineSwitch(net).net.fetch('http://demo.test/x', { signal: AbortSignal.abort('gone') });
+    expect(calls[0]?.signal?.reason).toBe('gone');
+  });
+
   it('ends a live stream that is already open, and going back online reopens it', async () => {
     let streams = 0;
     const { net } = fakeNet({ ...DEVICES, ...SIGNIN, ...EVENTS, 'GET /api/v1/stream': (c) => (streams++, stream(c, ': ping\n\n', false)) });
@@ -119,6 +138,18 @@ describe('planned stream close (event: reconnect)', () => {
     const e = await signedIn(net);
     void e.connect();
     await eventually(() => streams === 6, 500); // three counted failures would have switched it to polling
+  });
+
+  it('ends each stream’s own signal when that stream is over, so nothing piles up on a tablet that runs for months', async () => {
+    let streams = 0;
+    const { net, calls } = fakeNet({ ...DEVICES, ...SIGNIN, ...EVENTS, 'GET /api/v1/stream': (c) => stream(c, ++streams <= 3 ? 'event: reconnect\ndata: {}\n\n' : ': ping\n\n', streams <= 3) });
+    const e = await signedIn(net);
+    void e.connect();
+    await eventually(() => streams === 4, 500);
+    const signals = () => calls.filter((c) => c.path === '/api/v1/stream').map((c) => c.signal?.aborted);
+    expect(signals()).toEqual([true, true, true, false]);
+    e.stop();
+    expect(signals()).toEqual([true, true, true, true]);
   });
 });
 

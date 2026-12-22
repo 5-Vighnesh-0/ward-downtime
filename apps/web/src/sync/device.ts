@@ -17,9 +17,14 @@ export function offlineSwitch(inner: Net): { net: Net; set: (offline: boolean) =
   let cut = new AbortController();
   const fetchIt: typeof fetch = async (input, init) => {
     cut.signal.throwIfAborted();
-    const own = init?.signal;
-    // shortcut: without AbortSignal.any (Safari before 17.4) open requests are not cut, so ward tablets keep working there.
-    return inner.fetch(input, { ...init, signal: own ? (AbortSignal.any?.([own, cut.signal]) ?? own) : cut.signal });
+    // Not AbortSignal.any: WebKit can garbage-collect its signal, and the live stream then never ends.
+    const both = new AbortController();
+    for (const s of [cut.signal, init?.signal]) {
+      if (s?.aborted) both.abort(s.reason);
+      // `signal` drops both listeners once either fires; callers' signals always do, so none pile up on `cut`.
+      s?.addEventListener('abort', () => both.abort(s.reason), { once: true, signal: both.signal });
+    }
+    return inner.fetch(input, { ...init, signal: both.signal });
   };
   return {
     net: { ...inner, fetch: fetchIt },

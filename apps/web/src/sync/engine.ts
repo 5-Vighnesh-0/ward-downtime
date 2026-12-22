@@ -409,11 +409,14 @@ export class SyncEngine {
         await this.#sleep(1000);
         continue;
       }
+      // Each stream has its own signal, ended with it, so no listeners pile up on the engine's over months of reconnects.
+      const attempt = new AbortController();
+      signal.addEventListener('abort', () => attempt.abort(), { once: true, signal: attempt.signal });
       try {
         const res = await this.#net.fetch(`${this.#net.baseUrl}/api/v1/stream`, {
           credentials: 'same-origin',
           headers: { accept: 'text/event-stream', 'last-event-id': String(this.#meta.lastServerSeq) },
-          signal,
+          signal: attempt.signal,
         });
         if (res.status === 401 || res.status === 403) {
           const code = ((await res.json().catch(() => null)) as { error?: { code?: string } } | null)?.error?.code ?? '';
@@ -429,6 +432,8 @@ export class SyncEngine {
       } catch {
         if (signal.aborted) return;
         this.#set({ online: false });
+      } finally {
+        attempt.abort();
       }
       const now = this.#net.now();
       failures = [...failures.filter((t) => now - t < 60_000), now];
