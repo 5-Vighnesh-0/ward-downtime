@@ -7,7 +7,7 @@ point it at a ward's database. How it differs from the ward install: design.md Â
 
 - The app enrolls their browser by itself as "Demo tablet". There is no approval step.
 - They sign in with one tap: Try as nurse, Try as charge nurse or Try as admin.
-- There is no lock screen. Lock, the idle timeout and a reload go back to the Try-as buttons.
+- There is no lock screen. The idle timeout and a reload go back to the Try-as buttons.
 - A reload also turns Go offline off, and changes still "Not sent" may then be sent.
 - Actions that could lock others out say "Not available in the demo" (SEC-33). That includes the ward settings (beds and
   idle lock).
