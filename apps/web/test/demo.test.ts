@@ -1,8 +1,13 @@
 // FR-17 hosted demo on the tablet: one-tap sign-in, the Go offline switch and planned stream closes.
 import { afterEach, describe, expect, it } from 'vitest';
+import { Dexie } from 'dexie';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { SignInScreen } from '../src/screens/Access.tsx';
 import { openDb, type WdbDb } from '../src/sync/db.ts';
-import { demoSignIn, enroll, offlineSwitch, type Net } from '../src/sync/device.ts';
+import { demoSignIn, enroll, enrollDemo, forgetDemoTablet, offlineSwitch, type Net } from '../src/sync/device.ts';
 import { SyncEngine } from '../src/sync/engine.ts';
+import { loadBranding, NO_BRANDING } from '../src/ui/branding.ts';
 import { eventually } from './support.ts';
 
 interface Call {
@@ -114,5 +119,82 @@ describe('planned stream close (event: reconnect)', () => {
     const e = await signedIn(net);
     void e.connect();
     await eventually(() => streams === 6, 500); // three counted failures would have switched it to polling
+  });
+});
+
+describe('automatic enrolment (no code to read out, no admin)', () => {
+  const branding = { ...NO_BRANDING, ward: 'Demo Ward', demo: true };
+  const active = () => json(200, { status: 'active', tempPrefix: 'K7' });
+
+  /** `status`: the server's reply to the status check; `enrolment`: its reply to an enrolment. */
+  function server(status: () => Response, enrolment = DEVICES['POST /api/v1/devices']) {
+    const enrolments: unknown[] = [];
+    const net: Net = {
+      baseUrl: 'http://demo.test',
+      now: () => Date.now(),
+      fetch: async (_, init) => (init?.method === 'POST' ? (enrolments.push(JSON.parse(String(init.body))), enrolment()) : status()),
+    };
+    return { net, enrolments };
+  }
+  const freshDb = () => (db = openDb(`wdb-demo-${++dbs}`));
+
+  it('enrolls as "Demo tablet", is ready at once and remembers that this is the demo', async () => {
+    const { net, enrolments } = server(active);
+    await enrollDemo(freshDb(), net, branding);
+    expect(enrolments).toMatchObject([{ label: 'Demo tablet' }]);
+    expect((await db.meta.get('device'))?.tempPrefix).toBe('K7');
+    expect((await loadBranding(db)).demo).toBe(true); // a reload before the first sign-in still knows
+  });
+
+  it('only checks the status when the tablet has already enrolled', async () => {
+    const { net, enrolments } = server(active);
+    await enroll(freshDb(), net, 'Demo tablet');
+    await enrollDemo(db, net, branding);
+    expect(enrolments).toHaveLength(1);
+  });
+
+  it('goes on when the server has the tablet but its reply was lost (DEVICE_EXISTS)', async () => {
+    const { net } = server(active, () => refused(409, 'DEVICE_EXISTS'));
+    await enrollDemo(freshDb(), net, branding);
+    expect((await db.meta.get('device'))?.tempPrefix).toBe('K7');
+  });
+
+  it('fails when the server does not approve it, so the screen can offer a retry', async () => {
+    const { net } = server(() => json(200, { status: 'pending', tempPrefix: null }));
+    await expect(enrollDemo(freshDb(), net, branding)).rejects.toThrow(/DEVICE_NOT_ACTIVE/);
+  });
+
+  it('after the nightly reset, forgets a tablet from an earlier visit that the server no longer knows', async () => {
+    const { net } = server(() => refused(401, 'DEVICE_SIG_INVALID'));
+    await enroll(freshDb(), net, 'Demo tablet');
+    const err = await enrollDemo(db, net, branding).catch((e: unknown) => e);
+    expect(await forgetDemoTablet(db, err)).toBe(true);
+    expect(await Dexie.exists(db.name)).toBe(false);
+  });
+
+  it('never forgets a tablet enrolled during this page load, so it cannot loop', async () => {
+    const { net } = server(() => refused(401, 'DEVICE_SIG_INVALID'));
+    const err = await enrollDemo(freshDb(), net, branding).catch((e: unknown) => e);
+    expect(await forgetDemoTablet(db, err)).toBe(false);
+    expect(await forgetDemoTablet(db, await enrollDemo(db, net, branding).catch((e: unknown) => e))).toBe(false); // nor on retry
+    expect(await db.meta.get('device')).toBeDefined();
+  });
+
+  it('keeps the tablet on any other error', async () => {
+    const { net } = server(active);
+    await enroll(freshDb(), net, 'Demo tablet');
+    expect(await forgetDemoTablet(db, new TypeError('Failed to fetch'))).toBe(false);
+    expect(await db.meta.get('device')).toBeDefined();
+  });
+});
+
+describe('sign-in screen', () => {
+  const html = (demo?: boolean) => renderToStaticMarkup(createElement(SignInScreen, { db: openDb(`wdb-demo-${++dbs}`), net: fakeNet({}).net, demo, onSignedIn: () => undefined }));
+
+  it('offers the three demo roles in demo mode only', () => {
+    for (const label of ['Try as nurse', 'Try as charge nurse', 'Try as admin']) {
+      expect(html(true)).toContain(label);
+      expect(html()).not.toContain(label);
+    }
   });
 });

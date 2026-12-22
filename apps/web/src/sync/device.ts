@@ -1,5 +1,5 @@
 // Device enrollment and staff sign-in against the ward server (design.md §9.2, §9.4.1).
-import type { Role } from '@wdb/shared';
+import type { Branding, Role } from '@wdb/shared';
 import { deviceSigHeader, newDeviceKey, rawPublicKey } from './crypto.ts';
 import { GENESIS_HASH, type Meta, type WdbDb } from './db.ts';
 
@@ -109,6 +109,28 @@ export async function enrollmentStatus(db: WdbDb, net: Net): Promise<'pending' |
   const s = (await (await request(net, 'GET', path, undefined, { 'x-wdb-device-sig': sig })).json()) as { status: 'pending' | 'active' | 'revoked'; tempPrefix: string | null };
   if (s.status === 'active' && s.tempPrefix) await db.meta.update('device', { tempPrefix: s.tempPrefix });
   return s.status;
+}
+
+// Demo tablets enrolled during this page load. If the server refuses one of these, enrolling again would only loop.
+const enrolledNow = new WeakSet<WdbDb>();
+
+/** FR-17 demo: enrolls without asking anyone (the demo server approves at once). Safe to call again after a failure. */
+export async function enrollDemo(db: WdbDb, net: Net, branding: Branding): Promise<void> {
+  if (!(await db.meta.get('device'))?.fingerprint) {
+    await enroll(db, net, 'Demo tablet').catch((e: unknown) => {
+      if (!(e instanceof ApiError && e.code === 'DEVICE_EXISTS')) throw e; // enrolled, but the reply was lost
+    });
+    enrolledNow.add(db);
+  }
+  await db.meta.update('device', { branding }); // a reload before the first sign-in must still know this is the demo
+  if ((await enrollmentStatus(db, net)) !== 'active') throw new ApiError(403, 'DEVICE_NOT_ACTIVE');
+}
+
+/** FR-17 demo only: the nightly reset deletes tablets on the server. Deletes this tablet's data so it can enroll again; true when it did. */
+export async function forgetDemoTablet(db: WdbDb, e: unknown): Promise<boolean> {
+  if (enrolledNow.has(db) || !(e instanceof ApiError && e.code === 'DEVICE_SIG_INVALID')) return false;
+  await db.delete();
+  return true;
 }
 
 /** Online PIN sign-in, device-signed. The session cookie is HttpOnly; only who is signed in is stored here. */

@@ -1,9 +1,10 @@
 // Enroll, sign-in and idle lock screens (design.md §9.2, §9.4, §10.1).
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { Branding } from '@wdb/shared';
 import { copy } from '../copy.en.ts';
 import { checkOffline, saveCred } from '../sync/creds.ts';
 import type { Cred, WdbDb } from '../sync/db.ts';
-import { ApiError, enroll, enrollmentStatus, signIn, type Net } from '../sync/device.ts';
+import { ApiError, demoSignIn, enroll, enrollDemo, enrollmentStatus, forgetDemoTablet, signIn, type Net } from '../sync/device.ts';
 import { Banner, Button, Field, PinPad } from '../ui/kit.tsx';
 
 const isIos = () => /iPad|iPhone/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -81,6 +82,81 @@ export function EnrollScreen(p: { db: WdbDb; net: Net; onApproved: () => void })
   );
 }
 
+export const StartingScreen = () => <Screen title={copy.starting}>{null}</Screen>;
+
+/** FR-17 demo only: what to tell the visitor. After the nightly reset it reloads instead, which enrolls this tablet again. */
+async function demoFailure(db: WdbDb, e: unknown): Promise<string | undefined> {
+  if (await forgetDemoTablet(db, e)) {
+    location.reload();
+    return undefined;
+  }
+  if (e instanceof TypeError) return copy.demoOffline; // fetch: no network, or the Go offline switch
+  if (!(e instanceof ApiError)) return copy.demoSignInFailed;
+  if (e.code === 'DEVICE_SIG_INVALID') return copy.demoUnknownTablet;
+  if (e.status === 429 && e.retryAfterMs) return copy.demoBusy(Math.ceil(e.retryAfterMs / 60_000));
+  return copy.demoSignInFailed;
+}
+
+/** FR-17 demo first run: enrolls by itself, with no tablet name, code or admin. */
+export function DemoSetupScreen(p: { db: WdbDb; net: Net; branding: Branding; onReady: () => void }) {
+  const [error, setError] = useState<string>();
+  const running = useRef(false); // React runs effects twice in development; two enrolments would clash
+  const start = async () => {
+    if (running.current) return;
+    running.current = true;
+    setError(undefined);
+    try {
+      await enrollDemo(p.db, p.net, p.branding);
+      p.onReady();
+    } catch (e) {
+      setError(await demoFailure(p.db, e));
+    }
+    running.current = false;
+  };
+  useEffect(() => void start(), []);
+  if (!error) return <StartingScreen />;
+  return (
+    <Screen title={copy.demoFailedTitle}>
+      <p role="alert">{error}</p>
+      <Button variant="primary" wide onClick={start}>
+        {copy.tryAgain}
+      </Button>
+    </Screen>
+  );
+}
+
+/** FR-17 demo: one tap signs in as a role, without a PIN. */
+function TryAs(p: { db: WdbDb; net: Net; onSignedIn: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const signInAs = async (role: 'nurse' | 'charge' | 'admin') => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await demoSignIn(p.db, p.net, role);
+      p.onSignedIn();
+    } catch (e) {
+      setError(await demoFailure(p.db, e));
+    }
+    setBusy(false);
+  };
+  return (
+    <fieldset className="flex flex-col gap-2">
+      <legend className="mb-2 font-semibold">{copy.tryDemo}</legend>
+      {(['nurse', 'charge', 'admin'] as const).map((role) => (
+        <Button key={role} variant="primary" wide disabled={busy} onClick={() => signInAs(role)}>
+          {copy.tryAs[role]}
+        </Button>
+      ))}
+      {error && (
+        <p role="alert" className="font-semibold text-status-error">
+          {error}
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
 /** Online sign-in when the ward server answers; otherwise the offline PIN verifier (SEC-7). */
 export async function signInAnywhere(db: WdbDb, net: Net, staffId: string, pin: string): Promise<string | null> {
   try {
@@ -109,7 +185,7 @@ export async function signInAnywhere(db: WdbDb, net: Net, staffId: string, pin: 
   return copy.noOfflineCred;
 }
 
-export function SignInScreen(p: { db: WdbDb; net: Net; message?: string | undefined; onSignedIn: () => void }) {
+export function SignInScreen(p: { db: WdbDb; net: Net; message?: string | undefined; demo?: boolean | undefined; onSignedIn: () => void }) {
   const [known, setKnown] = useState<Cred[]>([]);
   const [staffId, setStaffId] = useState('');
   const [error, setError] = useState<string>();
@@ -120,6 +196,7 @@ export function SignInScreen(p: { db: WdbDb; net: Net; message?: string | undefi
   return (
     <Screen title="Sign in">
       {p.message && <Banner tone="warn">{p.message}</Banner>}
+      {p.demo && <TryAs db={p.db} net={p.net} onSignedIn={p.onSignedIn} />}
       {known.length > 0 && (
         <fieldset className="flex flex-wrap gap-2">
           <legend className="mb-2 font-semibold">Signed in on this tablet recently</legend>

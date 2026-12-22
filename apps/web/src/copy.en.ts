@@ -42,6 +42,20 @@ export const copy = {
   serverBehind: 'Recovery mode: the ward server has fewer changes than this tablet (it was restored from a backup). New changes stay on this tablet until an admin replays the log in Recovery.',
   noConflicts: 'No conflicts. When two patients are placed in the same bed, they appear here for you to choose.',
   noUnplaced: 'Everyone has a bed. Patients not kept after a conflict appear here.',
+  // FR-17 hosted demo
+  demoLine: 'Demo · synthetic data · resets every night',
+  goOffline: 'Go offline',
+  goOnline: 'Go back online',
+  tryDemo: 'Try the demo',
+  tryAs: { nurse: 'Try as nurse', charge: 'Try as charge nurse', admin: 'Try as admin' },
+  starting: 'Starting…',
+  tryAgain: 'Try again',
+  demoFailedTitle: 'The demo did not start',
+  demoSignInFailed: 'Could not start the demo. Try again in a minute.',
+  demoBusy: (min: number) => `Too many demo sign-ins from your network. Try again in ${min} min.`,
+  demoOffline: 'You are offline. Go back online to start.',
+  demoUnknownTablet: 'The demo does not recognise this tablet. Reload the page. If that does not help, check the date and time.',
+  demoBlocked: 'Not available in the demo',
   // §10.6: plain reasons for outcomes the author needs to act on; other codes show as-is.
   reasons: {
     BED_KNOWN_OCCUPIED: 'The bed already had a patient when this was made.',
