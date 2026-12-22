@@ -14,7 +14,9 @@ export type RefusalCode =
   | 'IDEMPOTENCY_MISMATCH'
   | 'ROLE_FORBIDDEN'
   | 'STAFF_NOT_ON_DEVICE'
-  | 'DEVICE_SEQ_REGRESSION';
+  | 'DEVICE_SEQ_REGRESSION'
+  | 'DEMO_BLOCKED'
+  | 'DEMO_FULL';
 
 export type EventResult =
   | { eventId: string; status: 'appended' | 'duplicate'; serverSeq: number }
@@ -23,6 +25,8 @@ export type EventResult =
 export type BatchOutcome =
   | { ok: true; headSeq: number; headHash: string; results: EventResult[] }
   | { ok: false; status: 403; code: 'DEVICE_NOT_ACTIVE' | 'DEVICE_REVOKED' };
+
+const DEMO_MAX_LOG = 20_000; // SEC-33: every new visitor downloads the whole log
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const eventIdOf = (raw: unknown): string | null => {
@@ -33,8 +37,8 @@ const sha256 = (s: string) => createHash('sha256').update(s).digest();
 
 const AUDIT = { appended: ['EVENT_APPEND', 'ok'], duplicate: ['EVENT_DUPLICATE', 'duplicate'], refused: ['EVENT_REFUSED', 'refused'] } as const;
 
-/** `importing`: an admin imports a saved device file (§8.4), so a revoked device's key still verifies its own events. */
-export function appendBatch(db: Db, deviceId: string, raw: unknown[], ctx: { requestId: string; importing?: boolean } = { requestId: 'internal' }): Promise<BatchOutcome> {
+/** `importing`: an admin imports a saved device file (§8.4), so a revoked device's key still verifies its own events. `demo`: a push to the public demo (SEC-33). */
+export function appendBatch(db: Db, deviceId: string, raw: unknown[], ctx: { requestId: string; importing?: boolean; demo?: boolean } = { requestId: 'internal' }): Promise<BatchOutcome> {
   return db.transaction(async (tx) => {
     const [device] = await tx.select().from(devices).where(eq(devices.deviceId, deviceId)).for('update');
     if (!device || (device.status !== 'active' && !(ctx.importing && device.status === 'revoked'))) {
@@ -86,6 +90,15 @@ export function appendBatch(db: Db, deviceId: string, raw: unknown[], ctx: { req
           results.push({ eventId: e.eventId, status: 'duplicate', serverSeq: existing.serverSeq });
           staffOf.push(who);
         } else refuse('IDEMPOTENCY_MISMATCH');
+        continue;
+      }
+      // Refused one by one, like any other refusal: refusing the whole batch would block the tablet's queue for good.
+      if (ctx.demo && e.type === 'WARD_CONFIGURED') {
+        refuse('DEMO_BLOCKED'); // it would change the board and the idle time for every visitor
+        continue;
+      }
+      if (ctx.demo && lastSeq >= DEMO_MAX_LOG) {
+        refuse('DEMO_FULL');
         continue;
       }
       if (!roles.has(e.staffId)) {

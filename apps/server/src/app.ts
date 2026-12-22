@@ -355,7 +355,7 @@ export function buildApp(db: Db, opts: AppOptions): FastifyInstance {
         inflight++;
         const t0 = performance.now();
         try {
-          const out = await appendBatch(db, body.data.deviceId, body.data.events, { requestId: req.id });
+          const out = await appendBatch(db, body.data.deviceId, body.data.events, { requestId: req.id, demo: opts.demo === true });
           if (!out.ok) return deny(reply, out.status, out.code, out.code === 'DEVICE_REVOKED' ? 'Device revoked' : 'Device not active');
           monitor.recordPush(performance.now() - t0);
           const by = (st: string) => out.results.filter((r) => r.status === st).length;

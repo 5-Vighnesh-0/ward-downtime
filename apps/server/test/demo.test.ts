@@ -4,7 +4,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import { buildApp } from '../src/app.ts';
 import { createDb } from '../src/db.ts';
-import { addDevice, addStaff, APP_URL, CSRF, deviceSig, ORIGIN, OWNER_URL, reset, sessionCookie } from './support.ts';
+import { addDevice, addStaff, admitOn, APP_URL, CSRF, deviceSig, ORIGIN, OWNER_URL, reset, sessionCookie, signed } from './support.ts';
 
 const owner = new pg.Pool({ connectionString: OWNER_URL });
 const app_ = createDb(APP_URL);
@@ -216,6 +216,44 @@ describe('alerts (SEC-20, FR-17)', () => {
       } finally {
         await app.close();
       }
+    }
+  });
+});
+
+describe('events the demo refuses (SEC-33)', () => {
+  /** Pushes to a demo or a ward server as an admin; returns each event's status or refusal code. */
+  const pushTo = async (demo: boolean, cookie: string, deviceId: string, events: object[]) => {
+    const app = buildApp(app_.db, { origin: ORIGIN, demo, ward: 'Demo Ward' });
+    try {
+      const r = await app.inject({ method: 'POST', url: '/api/v1/events', headers: { ...CSRF, cookie }, payload: { deviceId, events } });
+      expect(r.statusCode).toBe(200);
+      return (r.json().results as { status: string; code?: string }[]).map((x) => x.code ?? x.status);
+    } finally {
+      await app.close();
+    }
+  };
+  const tablet = async () => {
+    await reset(owner);
+    const d = await addDevice(app_.pool);
+    await addStaff(app_.pool, 'S-0001', 'admin');
+    return { d, cookie: await sessionCookie(app_.pool, 'S-0001', d.deviceId) };
+  };
+
+  it('ward settings are refused one by one, so the rest of the queue goes through', async () => {
+    for (const demo of [true, false]) {
+      const { d, cookie } = await tablet();
+      const events = [admitOn(d, 1), signed(d, 'WARD_CONFIGURED', { beds: [{ bedId: 'B01', label: 'Bed 1' }] }), admitOn(d, 2)];
+      expect(await pushTo(demo, cookie, d.deviceId, events)).toEqual(['appended', demo ? 'DEMO_BLOCKED' : 'appended', 'appended']);
+    }
+  });
+
+  it('new events are refused from 20,000 log entries on; a retry of an old one still says duplicate', async () => {
+    for (const demo of [true, false]) {
+      const { d, cookie } = await tablet();
+      const old = admitOn(d, 1);
+      await pushTo(demo, cookie, d.deviceId, [old]);
+      await owner.query('UPDATE log_head SET last_seq = 19999');
+      expect(await pushTo(demo, cookie, d.deviceId, [admitOn(d, 2), admitOn(d, 3), old])).toEqual(['appended', demo ? 'DEMO_FULL' : 'appended', 'duplicate']);
     }
   });
 });
