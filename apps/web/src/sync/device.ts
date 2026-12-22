@@ -116,6 +116,22 @@ export async function enrollmentStatus(db: WdbDb, net: Net): Promise<'pending' |
   return s.status;
 }
 
+/**
+ * FR-17 first start: asks for the branding until the server says this is the demo, or until `done` (a ward tablet was approved).
+ * `onWard` shows the ward's set-up meanwhile: after the first other answer, or after `waitMs` without one.
+ */
+export async function findDemo(ask: () => Promise<Branding>, onWard: () => void, done: () => boolean, waitMs = 5000): Promise<Branding | null> {
+  const slow = setTimeout(onWard, waitMs);
+  for (;;) {
+    const branding = await ask();
+    clearTimeout(slow);
+    if (branding.demo) return branding;
+    onWard();
+    if (done()) return null;
+    await new Promise((r) => setTimeout(r, waitMs));
+  }
+}
+
 // Demo tablets enrolled during this page load. If the server refuses one of these, enrolling again would only loop.
 const enrolledNow = new WeakSet<WdbDb>();
 

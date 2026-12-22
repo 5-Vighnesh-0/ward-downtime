@@ -10,7 +10,7 @@ import { ConflictsScreen, UnplacedScreen } from './screens/Conflicts.tsx';
 import { RecoveryScreen } from './screens/Recovery.tsx';
 import { MyChangesScreen } from './screens/MyChanges.tsx';
 import { openDb } from './sync/db.ts';
-import { browserNet, offlineSwitch, request } from './sync/device.ts';
+import { browserNet, findDemo, offlineSwitch, request } from './sync/device.ts';
 import { SyncEngine } from './sync/engine.ts';
 import { applyAccent, loadBranding, NO_BRANDING, refreshBranding } from './ui/branding.ts';
 import { sortNotices, type NoticeKey } from './ui/notices.ts';
@@ -54,7 +54,9 @@ export function App() {
   const [branding, setBranding] = useState<Branding>(NO_BRANDING);
   const [offline, setOffline] = useState(false);
   const showBranding = (b: Branding) => (setBranding(b), applyAccent(b.accent));
+  const approved = useRef(false);
   const start = async () => {
+    approved.current = true;
     setEngine(await openEngine());
     setPhase('ready');
   };
@@ -66,9 +68,11 @@ export function App() {
       }
       // Not set up yet: only the server knows whether this is the demo, which skips the ward's set-up (FR-17).
       setPhase('checking');
-      const b = await refreshBranding(db, net);
-      if (b.demo) showBranding(b);
-      setPhase(b.demo ? 'demo' : 'enroll');
+      const showWard = () => setPhase((p) => (p === 'checking' ? 'enroll' : p));
+      const b = await findDemo(() => refreshBranding(db, net), showWard, () => approved.current);
+      if (!b) return;
+      showBranding(b);
+      setPhase((p) => (p === 'ready' ? p : 'demo'));
     })();
   }, []);
   const toggleOffline = () => {

@@ -6,7 +6,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { SignInScreen } from '../src/screens/Access.tsx';
 import { openDb, type WdbDb } from '../src/sync/db.ts';
-import { demoSignIn, enroll, enrollDemo, forgetDemoTablet, offlineSwitch, type Net } from '../src/sync/device.ts';
+import { demoSignIn, enroll, enrollDemo, findDemo, forgetDemoTablet, offlineSwitch, type Net } from '../src/sync/device.ts';
 import { SyncEngine } from '../src/sync/engine.ts';
 import { loadBranding, NO_BRANDING } from '../src/ui/branding.ts';
 import { eventually } from './support.ts';
@@ -216,6 +216,37 @@ describe('automatic enrolment (no code to read out, no admin)', () => {
     await enroll(freshDb(), net, 'Demo tablet');
     expect(await forgetDemoTablet(db, new TypeError('Failed to fetch'))).toBe(false);
     expect(await db.meta.get('device')).toBeDefined();
+  });
+});
+
+describe('is this the demo? (first start)', () => {
+  const ward = NO_BRANDING;
+  const demo = { ...NO_BRANDING, demo: true };
+
+  it('says so at once when the first answer is the demo, without showing the ward set-up', async () => {
+    const onWard = vi.fn();
+    expect(await findDemo(async () => demo, onWard, () => false, 20)).toBe(demo);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(onWard).not.toHaveBeenCalled();
+  });
+
+  it('shows the ward set-up when the server is slow, and still switches when the answer comes', async () => {
+    const onWard = vi.fn();
+    const late = findDemo(() => new Promise((r) => setTimeout(() => r(demo), 80)), onWard, () => false, 20);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(onWard).toHaveBeenCalled();
+    expect(await late).toBe(demo);
+  });
+
+  it('keeps asking after a failed first request', async () => {
+    const answers = [ward, ward, demo];
+    expect(await findDemo(async () => answers.shift() ?? ward, () => undefined, () => false, 5)).toBe(demo);
+  });
+
+  it('stops asking once a ward tablet is approved', async () => {
+    const ask = vi.fn(async () => ward);
+    expect(await findDemo(ask, () => undefined, () => ask.mock.calls.length >= 3, 5)).toBeNull();
+    expect(ask).toHaveBeenCalledTimes(3);
   });
 });
 
