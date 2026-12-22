@@ -17,6 +17,7 @@ Event log, server ordering (Postgres row lock), one patient per bed, human confl
 - **Database: Neon Postgres** through Vercel's Neon integration, same region as the function. Two roles as today: the owner runs migrations and the reset; `wdb_app` serves requests. The function uses Neon's pooled connection string; migrations use the direct one. Migrations run in the Vercel build step, so a deploy never goes live on an old schema.
 - **Headers:** the CSP, HSTS, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, COOP and cache rules that Caddy sends today move into `vercel.json`. TLS is Vercel's.
 - **Settings (Vercel environment variables, never in the repo):** `WDB_DEMO=1`, `WDB_WARD_NAME` (starts with "Demo"), `WDB_ORIGIN` (the Vercel address), `DATABASE_URL` (app role, pooled), `DATABASE_OWNER_URL` (owner, direct), `CRON_SECRET`, `WDB_STREAM_POLL_MS`.
+  Changed when built: Neon sets `DATABASE_URL` (owner, pooled) and `DATABASE_URL_UNPOOLED` (owner, direct), and the server swaps in `wdb_app` with `WDB_APP_PASSWORD`; there is no `DATABASE_OWNER_URL`. The current list is in `docs/runbooks/RB-DEMO.md`.
 - **Open point, settled first:** how Vercel bundles a Fastify app inside this pnpm workspace (entry location, TypeScript handling, `@wdb/shared` resolution). The first plan task is a test deploy; the entry file adapts to what it shows.
 
 ## 2. Demo mode (`WDB_DEMO=1`)

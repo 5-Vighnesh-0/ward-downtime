@@ -532,7 +532,7 @@ Base path `/api/v1`. JSON only. Every error uses one shape: `{"error":{"code":"�
 | `PUT /admin/branding` | admin | Set name, accent and bays (JSON). Audited as `BRANDING_CHANGED` |
 | `PUT /admin/branding/logo` | admin | Replace the logo. Raw PNG or JPEG body, at most 200 KB; type read from the bytes (SEC-32). Audited as `BRANDING_CHANGED` |
 | `GET /admin/health` | admin | Head seq and hash, devices (last seen, clock offset, last deviceSeq), last-24 h counts from the audit log, push p50/p95, live SSE clients, alerts |
-| `POST /demo/signin` `{role: "nurse" \| "charge" \| "admin"}` | device-signed, demo mode only | One-tap sign-in without a PIN (FR-17). `201` with the same body and cookie as `POST /sessions`. `503 DEMO_NOT_SEEDED` while the nightly reset runs. Audited as `SIGNIN_OK` with code `demo` |
+| `POST /demo/signin` `{role: "nurse" \| "charge" \| "admin"}` | device-signed, demo mode only | One-tap sign-in without a PIN (FR-17). `201` with the same body and cookie as `POST /sessions`. `503 DEMO_NOT_SEEDED` until the demo data has been loaded for the first time. Audited as `SIGNIN_OK` with code `demo` |
 | `GET /cron/reset` | `Authorization: Bearer <CRON_SECRET>`, demo mode only | Nightly reset: empty the database and load the demo seed (§9.11) |
 | `GET /cron/verify-chain` | `Authorization: Bearer <CRON_SECRET>`, demo mode only | Daily hash-chain check (§9.6) |
 
@@ -630,6 +630,7 @@ Other per-event statuses: `{"status":"duplicate","serverSeq":97}` and `{"status"
 | SSE | 1 stream per device (a new one closes the old) |
 | Enrollment | 10 req/hour per source IP. In demo mode: 60 req/hour, shared by enrollment and one-tap sign-in, because visitors behind one office address share it |
 | Sign-in | 5 failures per staff → 15 min lockout; 20 failures per device per 15 min → device sign-in paused. Each attempt claims its place in the staff failure count (and the attempt reaching 5 sets the lock) before the PIN is checked, and one tablet's sign-ins run one at a time, so a burst cannot get past either limit (fixed 2026-11-16). No request rate limit: one keyed on the device ID in the unverified header would let anyone block a tablet's sign-in |
+| Log size (demo only) | At 20,000 log entries new changes are refused (`DEMO_FULL`) until the nightly reset. The ward has no such limit |
 | Append queue | > 500 waiting batches → `503 BACKPRESSURE` + `Retry-After: 5` |
 | Flood alert | > 300 events/min from one device (§13.3) |
 
@@ -1070,9 +1071,11 @@ Demo mode is the `demo` option of `buildApp`. `main.ts` (the ward install) never
 - **Sign-in.** "Try as nurse", "Try as charge nurse" and "Try as admin" sign in as fixed demo staff without a PIN. The tablet must still sign the request with its own key, and roles are enforced as in §9.5.
 - **Limit.** Enrollment and one-tap sign-in share 60 requests an hour per source IP (§5.7). The ward keeps 10 for enrollment.
 - **No lock screen.** Demo staff have no PIN to unlock with. Lock, the idle timeout and a reload sign the visitor out and show the Try-as buttons. Unsent changes stay on the tablet.
-- **Blocked actions** (`403 DEMO_BLOCKED`), because they could lock other visitors out: revoking a tablet, changing staff (role, status or PIN), changing the branding or the logo, queue import, recovery replay and recovery end. Adding staff, approving tablets, exports and resolving conflicts still work.
-- **Hidden alerts.** `DEVICE_LAGGING` and `BACKUP_STALE` are not raised in demo mode: visitors' tablets come and go, and the demo has no backups. All other alerts (§13.3) work as on a ward.
+- **Blocked actions** (`403 DEMO_BLOCKED`), because they could lock other visitors out: revoking a tablet, changing staff (role, status or PIN), changing the branding or the logo, queue import, recovery replay and recovery end. Ward settings (`WARD_CONFIGURED`: beds, idle lock) are events, so a push refuses each one with `DEMO_BLOCKED` and still takes the rest. Adding staff, approving tablets, exports and resolving conflicts still work.
+- **Full log.** Once the log holds 20,000 entries, new changes are refused with `DEMO_FULL` until the nightly reset (§5.7), so visitors cannot fill the database.
+- **Hidden alerts.** `DEVICE_LAGGING`, `BACKUP_STALE` and `CLOCK_SKEW` are not raised in demo mode: visitors' tablets come and go, their clocks may be wrong, and the demo has no backups. All other alerts (§13.3) are raised as on a ward. `CHAIN_BREAK` is read from the audit log instead of one server copy's memory, so every copy shows it and the next reset clears it.
 - **Scheduled jobs.** The nightly reset and the chain check need `Authorization: Bearer <CRON_SECRET>`; anything else gets `401`. They exist only on the production deployment; previews share its database and answer `404`. After a reset the server no longer knows earlier tablets, so on the next sign-in the app deletes its local data, unsent changes included, and enrolls again.
+- **Reset guard.** The reset refuses a database that is neither empty nor already the demo, so a wrong connection string cannot wipe a ward.
 - **Go offline.** A switch in the app makes every request fail and ends the live stream until it is switched back. Changes queue as they would in a real outage.
 
 ---
@@ -1354,6 +1357,8 @@ As built (M5b): Toxiproxy runs in Docker between the app's API proxy and the war
 ### 12.5 Unit and integration
 
 UNIT-BED, UNIT-CONFLICT (every row of §6.3 tables and E1–E13), UNIT-SCHEMA (unknown field, oversize, bad patterns rejected), UNIT-EXPORT (applied-only, banner, CSV injection guard, decrypt roundtrip). INT-APPEND, INT-IDEM, INT-CHAIN, INT-AUDIT, INT-SKEW run against a real Postgres 16 container.
+
+Demo (FR-17, SEC-33), in `apps/server/test`: `demo.test.ts` (routes, blocked actions, limits, hidden alerts), `demo-seed.test.ts` (reset, scheduled jobs) and `demo-stream.property.test.ts` (random appends and reconnects across two server copies; every stream gets every entry once, in order). In the browser: `apps/web/e2e/demo.spec.ts`. The live copy is checked with `deploy/check-vercel.sh`.
 
 ### 12.6 Security tests (SEC-31) in `apps/server/test/security/*.test.ts`
 
