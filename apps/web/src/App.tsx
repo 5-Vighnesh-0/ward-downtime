@@ -88,8 +88,8 @@ export function App() {
   return (
     <>
       {branding.demo && (
-        <section aria-label="Demo" className="sticky top-0 z-40 flex min-h-14 items-center justify-between gap-3 border-b border-border bg-surface-raised px-4 py-0.5">
-          <p role="note" className="text-sm">{copy.demoLine}</p>
+        <section aria-label="Demo" className="sticky top-0 z-40 flex min-h-14 items-center justify-between gap-3 border-b border-border bg-surface-raised px-2 py-0.5 sm:px-4">
+          <p role="note" className="text-xs leading-tight sm:text-sm">{copy.demoLine}</p>
           <span className="shrink-0">
             <Button onClick={toggleOffline}>{offline ? copy.goOnline : copy.goOffline}</Button>
           </span>
