@@ -10,7 +10,7 @@ point it at a ward's database. How it differs from the ward install: design.md Â
 - There is no lock screen. Lock, the idle timeout and a reload go back to the Try-as buttons.
 - Actions that could lock others out say "Not available in the demo" (SEC-33).
 - Two alerts never show: `DEVICE_LAGGING` and `BACKUP_STALE`. Visitors' tablets come and go, and there are no backups.
-- Everything typed is visible to other visitors until the nightly reset.
+- Everything typed is visible to other visitors until the nightly reset. The reset also discards changes still "Not sent".
 
 ## Set up (owner)
 

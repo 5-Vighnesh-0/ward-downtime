@@ -1071,7 +1071,7 @@ Demo mode is the `demo` option of `buildApp`. `main.ts` (the ward install) never
 - **No lock screen.** Demo staff have no PIN to unlock with. Lock, the idle timeout and a reload sign the visitor out and show the Try-as buttons. Unsent changes stay on the tablet.
 - **Blocked actions** (`403 DEMO_BLOCKED`), because they could lock other visitors out: revoking a tablet, changing staff (role, status or PIN), changing the branding or the logo, queue import, recovery replay and recovery end. Adding staff, approving tablets, exports and resolving conflicts still work.
 - **Hidden alerts.** `DEVICE_LAGGING` and `BACKUP_STALE` are not raised in demo mode: visitors' tablets come and go, and the demo has no backups. All other alerts (§13.3) work as on a ward.
-- **Scheduled jobs.** The nightly reset and the chain check need `Authorization: Bearer <CRON_SECRET>`; anything else gets `401`. After a reset the server no longer knows earlier tablets, so the app deletes its local data and enrolls again.
+- **Scheduled jobs.** The nightly reset and the chain check need `Authorization: Bearer <CRON_SECRET>`; anything else gets `401`. After a reset the server no longer knows earlier tablets, so on the next sign-in the app deletes its local data, unsent changes included, and enrolls again.
 - **Go offline.** A switch in the app makes every request fail and ends the live stream until it is switched back. Changes queue as they would in a real outage. In Safari before 17.4 (no `AbortSignal.any`) requests already open are not cut.
 
 ---
