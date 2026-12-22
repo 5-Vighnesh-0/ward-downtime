@@ -2,7 +2,7 @@
 
 An offline-first bed board for hospital wards. When the EHR or network goes down, tablets keep working, record changes independently, and merge safely afterward. Conflicts (two patients in one bed) are never silently overwritten; a charge nurse resolves them.
 
-A hosted demo with synthetic data and nothing to install is being set up on Vercel; the link will be added here once it is live.
+Recruiter demo, nothing to install: https://ward-downtime.vercel.app (synthetic data, resets nightly).
 
 > **Synthetic data only.** This is a portfolio project. It handles no real patient information and makes no HIPAA or medical-device compliance claim.
 
@@ -65,4 +65,4 @@ pnpm e2e
 v1 (milestones M1 to M5) and v2 (M6: tasks and handoff notes) are built and tested in CI: unit, property, integration, E2E on Chromium, Firefox and WebKit, network faults, and security checks. Not done: tests on a real iPad, a manual screen-reader pass, and any use with real patients (it is not meant for that). Details in [TASKS.md](TASKS.md) and design.md §14.
 
 ## License
-[MIT](LICENSE)
+[MIT](LICENSE). The Atkinson Hyperlegible font files are under the [SIL Open Font License 1.1](apps/web/public/fonts/OFL.txt).
