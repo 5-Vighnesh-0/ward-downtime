@@ -7,6 +7,7 @@ import { replay } from '@wdb/shared';
 import { addStaffMember, approveDevice } from '@wdb/server/src/admin.ts';
 import { createDb } from '@wdb/server/src/db.ts';
 import type { Role } from '@wdb/shared';
+import { copy } from '../src/copy.en.ts';
 
 export const ADMIN_URL = 'postgres://wdb_owner@127.0.0.1:55432/wdb_test';
 export const OWNER_URL = 'postgres://wdb_owner@127.0.0.1:55432/wdb_e2e';
@@ -53,8 +54,15 @@ export async function setUpTablet(page: Page, role: Role = 'admin', label = 'Tes
   await addStaffMember(owner.db, { staffId, role, displayName: `Test ${staffId}`, pin: PIN });
   await page.goto('/');
   await page.getByLabel('Tablet name').fill(label);
-  await page.getByRole('button', { name: 'Ask to join the ward board' }).click();
-  const code = (await page.getByText(/^[0-9A-Z]{4} [0-9A-Z]{4} [0-9A-Z]{4}$/).textContent())?.replace(/ /g, '');
+  const ask = page.getByRole('button', { name: 'Ask to join the ward board' });
+  const shown = page.getByText(/^[0-9A-Z]{4} [0-9A-Z]{4} [0-9A-Z]{4}$/);
+  await ask.click();
+  // Rarely (WebKit) the request fails right after the per-test server restart and the screen says so; a nurse taps again.
+  await expect(async () => {
+    if (await page.getByText(copy.needsServer).isVisible()) await ask.click();
+    await expect(shown).toBeVisible({ timeout: 5_000 });
+  }).toPass({ timeout: 45_000 });
+  const code = (await shown.textContent())?.replace(/ /g, '');
   const { rows } = await owner.pool.query('SELECT device_id FROM devices WHERE fingerprint = $1', [code]);
   await approveDevice(owner.db, rows[0].device_id);
   await signIn(page, staffId);
@@ -83,7 +91,8 @@ export async function configureBeds(page: Page, n: number): Promise<void> {
   await page.getByLabel('Number of beds (1 to 60)').fill(String(n));
   await page.getByRole('button', { name: 'Save ward settings' }).click();
   await page.getByRole('button', { name: 'Board', exact: true }).click();
-  await expect(page.getByRole('button', { name: `Bed ${n}, empty` })).toBeVisible();
+  // Beds show once the server accepts the change; a failed push retries after up to 1, 2, 4, 8 s (§5.6), so allow a few rounds.
+  await expect(page.getByRole('button', { name: `Bed ${n}, empty` })).toBeVisible({ timeout: 30_000 });
 }
 
 export async function admit(page: Page, bed: number, label: string): Promise<void> {
