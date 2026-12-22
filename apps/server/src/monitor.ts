@@ -17,7 +17,8 @@ export const SKEW_ALERT_MS = 120_000;
 const MIN = 60_000;
 const since = (ms: number) => new Date(Date.now() - ms);
 
-export function createMonitor(db: Db, log: FastifyBaseLogger) {
+/** `demo` (FR-17) leaves out DEVICE_LAGGING and BACKUP_STALE: visitors' tablets come and go, and the demo has no backups. */
+export function createMonitor(db: Db, log: FastifyBaseLogger, demo = false) {
   const pushMs: number[] = []; // last 1000 push batches
   let raised = new Set<string>();
   const startedAt = Date.now();
@@ -65,13 +66,13 @@ export function createMonitor(db: Db, log: FastifyBaseLogger) {
     for (const d of devs) {
       if (d.offset !== null && Math.abs(d.offset) > SKEW_ALERT_MS) out.push({ code: 'CLOCK_SKEW', detail: `${d.label} clock is ${Math.round(d.offset / 1000)} s off` });
       // shortcut: "lagging" = not seen for an hour; the server cannot see a tablet's unsent count. Add a device report if needed.
-      if (d.seen && d.seen < since(60 * MIN)) out.push({ code: 'DEVICE_LAGGING', detail: `${d.label} not seen for over an hour` });
+      if (!demo && d.seen && d.seen < since(60 * MIN)) out.push({ code: 'DEVICE_LAGGING', detail: `${d.label} not seen for over an hour` });
     }
 
     if (chain && !chain.ok) out.push({ code: 'CHAIN_BREAK', detail: `log entry ${chain.firstBadSeq} does not verify (${chain.reason})` });
     // No backup yet is only stale once the server has been up for an hour (a fresh install has had no chance).
     const backup = await lastBackupAt();
-    if (backup ? backup < since(60 * MIN) : Date.now() - startedAt > 60 * MIN) {
+    if (!demo && (backup ? backup < since(60 * MIN) : Date.now() - startedAt > 60 * MIN)) {
       out.push({ code: 'BACKUP_STALE', detail: backup ? `newest backup is from ${backup.toISOString()}` : 'no backup since the server started' });
     }
 

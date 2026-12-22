@@ -7,6 +7,8 @@ import { readEntries } from './entries.ts';
 export interface StreamOptions {
   backlog: number; // more missed entries than this → `event: resync`, the device pulls instead
   pingMs: number;
+  pollMs?: number | undefined; // Vercel: also look for new entries on a timer (another server copy may have appended)
+  maxMs?: number | undefined; // Vercel: end the stream before the function time limit; the tablet reconnects at once
 }
 
 export function createStreams(db: Db, bus: EventEmitter, opts: StreamOptions) {
@@ -28,10 +30,21 @@ export function createStreams(db: Db, bus: EventEmitter, opts: StreamOptions) {
 
     let closed = false;
     let queue = Promise.resolve();
+    // The timers come first: close() clears them, so they must exist before anything can call it.
+    const ping = setInterval(() => res.write(': ping\n\n'), opts.pingMs);
+    const poll = opts.pollMs ? setInterval(onAppend, opts.pollMs) : undefined;
+    const planned = opts.maxMs
+      ? setTimeout(() => {
+          res.write('event: reconnect\ndata: {}\n\n');
+          close();
+        }, opts.maxMs)
+      : undefined;
     const close = () => {
       if (closed) return;
       closed = true;
       clearInterval(ping);
+      clearInterval(poll);
+      clearTimeout(planned);
       bus.off('appended', onAppend);
       if (open.get(deviceId) === close) open.delete(deviceId);
       req.log.info({ event: 'sse_close', deviceId });
@@ -40,6 +53,7 @@ export function createStreams(db: Db, bus: EventEmitter, opts: StreamOptions) {
     const flush = async () => {
       if (closed) return;
       const entries = await readEntries(db, last, opts.backlog + 1);
+      if (closed) return; // closed while reading: the tablet resumes from its Last-Event-ID
       if (entries.length > opts.backlog) {
         res.write('event: resync\ndata: {}\n\n');
         close();
@@ -59,7 +73,6 @@ export function createStreams(db: Db, bus: EventEmitter, opts: StreamOptions) {
     open.set(deviceId, close);
     req.log.info({ event: 'sse_open', deviceId, lastEventId: last });
     bus.on('appended', onAppend);
-    const ping = setInterval(() => res.write(': ping\n\n'), opts.pingMs);
     req.raw.on('close', close);
     onAppend();
   }

@@ -149,3 +149,23 @@ describe('branding flag (FR-17)', () => {
     }
   });
 });
+
+describe('alerts (SEC-20, FR-17)', () => {
+  it('leaves out DEVICE_LAGGING and BACKUP_STALE in demo mode only', async () => {
+    const d = await addDevice(app_.pool);
+    await addStaff(app_.pool, 'S-0001', 'admin');
+    const cookie = await sessionCookie(app_.pool, 'S-0001', d.deviceId);
+    const quiet = await addDevice(app_.pool);
+    await owner.query("UPDATE devices SET last_seen_at = now() - interval '61 minutes', last_clock_offset_ms = 300000 WHERE device_id = $1", [quiet.deviceId]);
+    await owner.query("INSERT INTO audit_log (action, outcome, request_id, server_time) VALUES ('BACKUP_DONE', 'ok', 'r', now() - interval '2 hours')");
+    for (const demo of [true, false]) {
+      const app = buildApp(app_.db, { origin: ORIGIN, demo, ward: 'Demo Ward' });
+      try {
+        const alerts = (await app.inject({ method: 'GET', url: '/api/v1/alerts', headers: { cookie } })).json().alerts as { code: string }[];
+        expect(alerts.map((a) => a.code)).toEqual(demo ? ['CLOCK_SKEW'] : ['CLOCK_SKEW', 'DEVICE_LAGGING', 'BACKUP_STALE']);
+      } finally {
+        await app.close();
+      }
+    }
+  });
+});

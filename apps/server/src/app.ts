@@ -107,11 +107,11 @@ export function buildApp(db: Db, opts: AppOptions): FastifyInstance {
     genReqId: () => randomUUID(),
     requestIdHeader: false,
   });
-  const monitor = createMonitor(db, app.log);
+  const monitor = createMonitor(db, app.log, opts.demo);
   if (opts.demo) app.log.warn({ event: 'demo_mode' }, 'Demo mode: one-tap sign-in and auto-approval are on (SEC-33)');
   app.decorate('checkChain', monitor.checkChain);
   const bus = new EventEmitter().setMaxListeners(100);
-  const streams = createStreams(db, bus, { backlog: opts.streamBacklog ?? 1000, pingMs: opts.streamPingMs ?? 20_000 });
+  const streams = createStreams(db, bus, { backlog: opts.streamBacklog ?? 1000, pingMs: opts.streamPingMs ?? 20_000, pollMs: opts.streamPollMs, maxMs: opts.streamMaxMs });
   const maxInflight = opts.maxInflightPushes ?? 500;
   let inflight = 0;
   // §11.4: after a restore (which writes RECOVERY_STARTED), pushes wait until an admin has replayed the lost entries

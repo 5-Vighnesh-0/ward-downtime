@@ -39,10 +39,10 @@ interface Msg {
 }
 
 /** Opens the stream and collects SSE messages until `done` says stop (or 5 s pass). */
-async function collect(headers: Record<string, string>, done: (m: Msg[]) => boolean, during?: () => Promise<unknown>) {
+async function collect(headers: Record<string, string>, done: (m: Msg[]) => boolean, during?: () => Promise<unknown>, at = base) {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), 5000);
-  const res = await fetch(`${base}/api/v1/stream`, { headers, signal: ac.signal });
+  const res = await fetch(`${at}/api/v1/stream`, { headers, signal: ac.signal });
   const msgs: Msg[] = [];
   if (!res.body) return { res, msgs };
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -112,5 +112,29 @@ describe('GET /api/v1/stream', () => {
     for (let r = await reader?.read(); r && !r.done; r = await reader?.read()) text += new TextDecoder().decode(r.value);
     expect(text).toBe(': open\n\n'); // the old stream ended after its opening comment
     ac.abort();
+  });
+
+  it('with streamPollMs, sends entries appended through another server copy (FR-17)', async () => {
+    const b = buildApp(db, { origin: ORIGIN, streamPollMs: 200 });
+    try {
+      const at = await b.listen({ host: '127.0.0.1', port: 0 });
+      const t0 = Date.now();
+      const { msgs } = await collect({ cookie }, (m) => m.length >= 1, () => push(1), at);
+      expect(msgs.map((m) => [m.event, m.id])).toEqual([['appended', '1']]);
+      expect(Date.now() - t0).toBeLessThan(2000);
+    } finally {
+      await b.close();
+    }
+  });
+
+  it('with streamMaxMs, says reconnect and ends the stream (FR-17)', async () => {
+    const b = buildApp(db, { origin: ORIGIN, streamMaxMs: 300 });
+    try {
+      const at = await b.listen({ host: '127.0.0.1', port: 0 });
+      const res = await fetch(`${at}/api/v1/stream`, { headers: { cookie }, signal: AbortSignal.timeout(2000) });
+      expect(await res.text()).toBe(': open\n\nevent: reconnect\ndata: {}\n\n'); // text() resolves only once the server ends the body
+    } finally {
+      await b.close();
+    }
   });
 });
