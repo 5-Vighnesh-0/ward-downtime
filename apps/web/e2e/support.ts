@@ -46,6 +46,7 @@ const CRON_SECRET = 'e2e-only-not-a-secret'; // throwaway: this server only list
 /** FR-17: a freshly started recruiter demo (so its request counts start at 0) with the demo ward loaded. */
 export async function startDemo(): Promise<void> {
   await stopApi();
+  await resetDb(); // the reset refuses a database in use that is not the demo (SEC-33)
   await launch('./demo-server.ts', {
     DATABASE_URL: OWNER_URL, // like Neon's; the entry swaps in wdb_app for requests
     DATABASE_URL_UNPOOLED: OWNER_URL,

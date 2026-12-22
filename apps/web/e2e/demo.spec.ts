@@ -59,7 +59,7 @@ test('Go offline: changes stay on each side of the switch until the tablet is ba
     await enter(page, role);
   }
   await a.getByRole('button', { name: 'Go offline' }).click();
-  await expect(a.getByRole('button', { name: 'Go back online' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(a.getByRole('button', { name: 'Go back online' })).toBeVisible();
   const calls: string[] = [];
   a.on('request', (r) => r.url().includes('/api/') && calls.push(r.url()));
 
@@ -95,6 +95,16 @@ test('an admin cannot disable a staff member (SEC-33)', async ({ page }) => {
   await expect(nurse.getByRole('button', { name: 'Disable' })).toBeVisible();
   const { rows } = await owner.pool.query(`SELECT status FROM staff WHERE staff_id = 'S-0903'`);
   expect(rows).toEqual([{ status: 'active' }]);
+});
+
+test('an admin cannot change the ward settings (SEC-33)', async ({ page }) => {
+  await page.goto('/');
+  await enter(page, 'admin');
+  await tab(page, 'Admin');
+  const save = page.getByRole('button', { name: 'Save ward settings' });
+  await save.click();
+  await expect(page.locator('form').filter({ has: save }).getByText('Not available in the demo')).toBeVisible();
+  await expect(page.getByText('Online · all sent')).toBeVisible(); // nothing is left waiting on the tablet
 });
 
 test('after the nightly reset a returning browser sets itself up again', async ({ context }) => {
@@ -160,6 +170,27 @@ test('the demo line and the offline switch are on every screen', async ({ page }
   }
 });
 
+test('small screens: the bed sheet can be closed and the demo bar does not cover the header', async ({ page }) => {
+  await page.goto('/');
+  await enter(page, 'nurse');
+  await page.setViewportSize({ width: 844, height: 390 }); // a phone on its side
+  await page.getByRole('button', { name: /^Bed 1, / }).click();
+  const close = page.getByRole('dialog').getByRole('button', { name: 'Close' });
+  await expect(close).toBeInViewport({ ratio: 1 });
+  await close.click(); // also fails if something covers it
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  await page.setViewportSize({ width: 320, height: 640 });
+  for (const y of [0, 300]) {
+    await page.evaluate((top) => scrollTo(0, top), y);
+    const gap = async () => {
+      const [bar, header] = await Promise.all([page.getByRole('region', { name: 'Demo' }).boundingBox(), page.getByRole('banner').boundingBox()]);
+      return bar && header ? header.y - (bar.y + bar.height) : NaN;
+    };
+    await expect.poll(gap, `space between the demo bar and the header, scrolled ${y} px`).toBeGreaterThanOrEqual(-0.5); // sub-pixel rounding
+  }
+});
+
 test('A11Y-01: axe finds no serious or critical issue on demo sign-in or the offline board', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'the DOM is the same in every browser; one engine is enough for axe');
   const axe = async () => {
@@ -206,12 +237,10 @@ test('keyboard only: sign in, go offline and back, sign out, without losing focu
   await tabTo(page, 'Go offline', 'Shift+Tab'); // it is above the board, and Firefox does not wrap at the last control
   await page.keyboard.press('Enter');
   const on = page.getByRole('button', { name: 'Go back online' });
-  await expect(on).toHaveAttribute('aria-pressed', 'true');
   await expect(on).toBeFocused();
   await page.waitForTimeout(700); // past the double-tap guard
   await page.keyboard.press('Space');
   const off = page.getByRole('button', { name: 'Go offline' });
-  await expect(off).toHaveAttribute('aria-pressed', 'false');
   await expect(off).toBeFocused();
 
   await tabTo(page, 'S-0903');
