@@ -29,7 +29,7 @@ The Ward Downtime Board is an offline-first bed board for one hospital ward. Eve
 | Security | Device keys, staff PIN, roles, hash chain, audit | Passkeys (OQ-4) |
 | Tasks / handoff | Not built | FR-15: tasks per bed (`TASK_CREATED`, `TASK_COMPLETED`, built in M6a); handoff notes per bed (`HANDOFF_NOTE_ADDED`, M6b), under the OQ-8 free-text policy (SEC-16) |
 
-**Non-goals** (from prd.md §4): not an EHR, no orders/meds/results, no EHR write-back in v1, no real data, no multi-hospital/cloud mode.
+**Non-goals** (from prd.md §4): not an EHR, no orders/meds/results, no EHR write-back in v1, no real data, no multi-hospital mode. One hosted demo copy with synthetic data runs beside the ward install (FR-17, §11.5).
 
 **Six known gaps and where they close:**
 
@@ -528,10 +528,15 @@ Base path `/api/v1`. JSON only. Every error uses one shape: `{"error":{"code":"�
 | `GET /admin/devices`, `POST /admin/devices/{id}/approve`, `POST /admin/devices/{id}/revoke` | admin | Device lifecycle |
 | `GET /admin/staff`, `POST /admin/staff`, `PATCH /admin/staff/{id}` | admin | Staff management |
 | `GET /audit?before={id}&limit={n≤500}&staffId&deviceId&action` (newest first; `next` is the `before` for the next page), `POST /audit/export` `{passphrase}` (a POST so the passphrase never sits in a URL) | charge/admin | FR-14 |
-| `GET /branding` | none | Hospital name, accent, logo as a `data:` URL, bays (FR-16). No session needed; 60 a minute per client |
+| `GET /branding` | none | Hospital name, accent, logo as a `data:` URL, bays (FR-16), and `demo` (true only in demo mode). No session needed; 60 a minute per client. Sends an `ETag`; a matching `If-None-Match` gets `304`, so tablets do not download the logo every minute |
 | `PUT /admin/branding` | admin | Set name, accent and bays (JSON). Audited as `BRANDING_CHANGED` |
 | `PUT /admin/branding/logo` | admin | Replace the logo. Raw PNG or JPEG body, at most 200 KB; type read from the bytes (SEC-32). Audited as `BRANDING_CHANGED` |
 | `GET /admin/health` | admin | Head seq and hash, devices (last seen, clock offset, last deviceSeq), last-24 h counts from the audit log, push p50/p95, live SSE clients, alerts |
+| `POST /demo/signin` `{role: "nurse" \| "charge" \| "admin"}` | device-signed, demo mode only | One-tap sign-in without a PIN (FR-17). `201` with the same body and cookie as `POST /sessions`. `503 DEMO_NOT_SEEDED` while the nightly reset runs. Audited as `SIGNIN_OK` with code `demo` |
+| `GET /cron/reset` | `Authorization: Bearer <CRON_SECRET>`, demo mode only | Nightly reset: empty the database and load the demo seed (§9.11) |
+| `GET /cron/verify-chain` | `Authorization: Bearer <CRON_SECRET>`, demo mode only | Daily hash-chain check (§9.6) |
+
+The last three routes answer `404` outside demo mode. In demo mode some admin routes answer `403 DEMO_BLOCKED` ("Not available in the demo"); §9.11 lists them.
 
 ### 5.3 Push: request, response, idempotency
 
@@ -607,6 +612,9 @@ Other per-event statuses: `{"status":"duplicate","serverSeq":97}` and `{"status"
 - **Live.** `GET /stream` (SSE). The server first writes a `: open` comment, so proxies pass the headers on at once, then sends `id: <serverSeq>` / `event: appended` / `data: <LedgerEntry JSON>`, plus a `: ping` comment every 20 s. On reconnect the browser sends `Last-Event-ID` and the server replays the missed entries (up to 1000, then `event: resync` → the client pulls).
 - **Dead streams.** The server pings every 20 s; a stream silent for 45 s is cancelled and reopened. Without this, a stream whose server died behind a proxy (or a half-open Wi-Fi link) hangs forever (found by E2E-04).
 - **Polling fallback.** If SSE fails 3 times in 60 s, poll `GET /events?after=` every 15 s and retry SSE every 5 min.
+- **Server copies and time limits (demo only, §11.5).** Two `buildApp` options, which the ward install does not set:
+  - `streamPollMs`: each stream also looks for new entries on this timer. The in-memory signal only reaches streams on the same server copy, and Vercel may run several.
+  - `streamMaxMs`: the server ends each stream itself after this time, before the platform cuts it off. It sends `event: reconnect` first. The tablet then reopens the stream at once with `Last-Event-ID` and does not count it as a failure.
 - **Gap check.** The client applies entries only if `serverSeq == lastServerSeq + 1` and `prevHash == meta.headHash`. Otherwise it pulls; repeated mismatch → **chain alert** (§9.6).
 - **Push backoff.** Exponential with full jitter: `delay = random(0, min(60 s, 1 s × 2^attempt))`. Reset on success. Honour `Retry-After` on `429`/`503`. Push immediately on the `online` event, SSE open, app foreground (`visibilitychange`), or the first successful pull after being offline. The `online` event also ends any backoff or polling wait and reopens the stream, so live updates resume as soon as the network does.
 - **Ack reconciliation.** On `appended`/`duplicate`: mark the outbox item `acked`, then pull. The push reply has no hashes, so the entry only enters `events` through pull or SSE, which check the chain. Applying an entry deletes the outbox item with the same `eventId` (SSE may get there first).
@@ -620,12 +628,12 @@ Other per-event statuses: `{"status":"duplicate","serverSeq":97}` and `{"status"
 | Push rate | 60 req/min per device |
 | Pull rate | 120 req/min per device |
 | SSE | 1 stream per device (a new one closes the old) |
-| Enrollment | 10 req/hour per source IP |
+| Enrollment | 10 req/hour per source IP. In demo mode, one-tap sign-ins count toward the same 10 |
 | Sign-in | 5 failures per staff → 15 min lockout; 20 failures per device per 15 min → device sign-in paused. Each attempt claims its place in the staff failure count (and the attempt reaching 5 sets the lock) before the PIN is checked, and one tablet's sign-ins run one at a time, so a burst cannot get past either limit (fixed 2026-11-16). No request rate limit: one keyed on the device ID in the unverified header would let anyone block a tablet's sign-in |
 | Append queue | > 500 waiting batches → `503 BACKPRESSURE` + `Retry-After: 5` |
 | Flood alert | > 300 events/min from one device (§13.3) |
 
-Rate limits use `@fastify/rate-limit` with its default in-memory store. That is safe because there is one server process (§11.1). `// shortcut: in-memory store, switch to a shared store if a second API instance is ever added.`
+Rate limits use `@fastify/rate-limit` with its default in-memory store. That is safe because there is one server process (§11.1). `// shortcut: in-memory store, switch to a shared store if a second API instance is ever added.` The demo on Vercel may run several copies, each with its own counts, so its limits are looser than stated (accepted: synthetic data, wiped nightly).
 
 ### 5.8 Clock skew (SEC-28)
 
@@ -1051,6 +1059,20 @@ ASVS: OWASP ASVS **5.0.0** (released 30 May 2025, [OWASP ASVS](https://owasp.org
 5. The step-ca intermediate key sits on the ward server; host compromise lets an attacker mint certs for the ward name.
 6. Single ward server: availability depends on one machine (warm standby optional). Data safety is covered because devices hold the log.
 7. Safari/iOS storage behaviour is NOT VERIFIED on real devices.
+8. The public demo (§9.11) lets anyone sign in as admin, and text typed by visitors is visible to others until the nightly reset.
+
+### 9.11 Demo mode (FR-17, SEC-33)
+
+Demo mode is the `demo` option of `buildApp`. `main.ts` (the ward install) never sets it. It only runs on the hosted copy (§11.5), with synthetic data.
+
+- **Start-up.** The server refuses to start in demo mode unless the ward name starts with "Demo". When it starts, it logs a `demo_mode` warning.
+- **Enrollment.** There is no approver, so the server approves each new tablet at once (audited as `DEVICE_APPROVE` with code `demo`). The reply still says `pending`; the next status poll says `active`. The app enrolls by itself as "Demo tablet" and shows no set-up screen.
+- **Sign-in.** "Try as nurse", "Try as charge nurse" and "Try as admin" sign in as fixed demo staff without a PIN. The tablet must still sign the request with its own key, and roles are enforced as in §9.5.
+- **No lock screen.** Demo staff have no PIN to unlock with. Lock, the idle timeout and a reload sign the visitor out and show the Try-as buttons. Unsent changes stay on the tablet.
+- **Blocked actions** (`403 DEMO_BLOCKED`), because they could lock other visitors out: revoking a tablet, changing staff (role, status or PIN), changing the branding or the logo, queue import, recovery replay and recovery end. Adding staff, approving tablets, exports and resolving conflicts still work.
+- **Hidden alerts.** `DEVICE_LAGGING` and `BACKUP_STALE` are not raised in demo mode: visitors' tablets come and go, and the demo has no backups. All other alerts (§13.3) work as on a ward.
+- **Scheduled jobs.** The nightly reset and the chain check need `Authorization: Bearer <CRON_SECRET>`; anything else gets `401`. After a reset the server no longer knows earlier tablets, so the app deletes its local data and enrolls again.
+- **Go offline.** A switch in the app makes every request fail and ends the live stream until it is switched back. Changes queue as they would in a real outage. In Safari before 17.4 (no `AbortSignal.any`) requests already open are not cut.
 
 ---
 
@@ -1245,6 +1267,24 @@ The log is copied on every device. This is the key recovery property.
 7. Revoke all staff sessions (assume compromise). Re-issue the TLS intermediate if the host was compromised. Write a blameless postmortem (template in `docs/runbooks/postmortem.md`).
 
 RPO for confirmed events ≈ 0 if any device was in sync. RTO is the rebuild time, targeted under 2 h and measured in the drill.
+
+### 11.5 Second deployment: the recruiter demo on Vercel (FR-17)
+
+The ward install above is the product. Vercel hosts one extra, public copy of the whole app so that a visitor can try it from a link. It holds synthetic data only and does not replace a ward-local server: a board for outages must not depend on the internet. Steps: `docs/runbooks/RB-DEMO.md`.
+
+| Part | Ward install | Demo on Vercel |
+|---|---|---|
+| Tablet app | Caddy | Vercel's CDN, same domain as the API |
+| Server | One Fastify process (`main.ts`) | The same `buildApp` in one Vercel Function; several copies may run. Entry: `apps/server/src/vercel.ts`, bundled by `build:vercel` into `apps/server/dist/vercel.js`, which `api/index.js` re-exports (Vercel's own build of the `.ts` sources crashed) |
+| Database | Postgres 16 container | Neon Postgres (18.7 at the test deploy; tests run on 16). Requests use the `wdb_app` role, migrations and the reset use the owner. Preview and production deployments share one database |
+| Migrations | `migrate` service | In every Vercel build, previews included, so a deploy never goes live on an old schema |
+| Live updates | In-memory signal | The same, plus `streamPollMs` and `streamMaxMs` (§5.6) |
+| Security headers | `deploy/Caddyfile` | `vercel.json`, same values; keep the two in step |
+| TLS | TLS 1.3 only, ward CA | Vercel's certificate. Vercel also accepts TLS 1.2 ([Vercel encryption](https://vercel.com/docs/encryption)), so SEC-1 is met by the ward install only |
+| Chain check | At boot and every hour | When a server copy starts and once a day |
+| Backups | Every 15 min | None; the data is wiped and reseeded every night |
+
+`deploy/check-vercel.sh <https url>` checks the live copy: headers, HTTPS redirect, demo mode, and that the API and scheduled jobs refuse strangers.
 
 ---
 
