@@ -26,6 +26,7 @@ const BLOCKED: [string, string, (id: string) => object][] = [
   ['PATCH', '/api/v1/admin/staff/S-0002', () => ({ status: 'disabled' })],
   ['PUT', '/api/v1/admin/branding', () => ({ hospitalName: 'X', accent: '#1d4ed8', bays: null })],
   ['POST', '/api/v1/recovery/queue-import', (id) => ({ deviceId: id, events: [] })],
+  ['POST', '/api/v1/recovery/replay', () => ({ entries: [] })],
   ['POST', '/api/v1/recovery/end', () => ({})],
 ];
 

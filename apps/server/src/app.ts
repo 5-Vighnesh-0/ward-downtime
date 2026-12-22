@@ -534,7 +534,7 @@ export function buildApp(db: Db, opts: AppOptions): FastifyInstance {
     });
 
     // --- Recovery replay (§11.4): admin sends the entries a restored server lost, from the most complete tablet ---
-    api.post('/api/v1/recovery/replay', { onRequest: admin }, async (req, reply) => {
+    api.post('/api/v1/recovery/replay', { onRequest: [admin, notInDemo] }, async (req, reply) => {
       const b = z.strictObject({ entries: z.array(z.unknown()).max(100) }).safeParse(req.body);
       if (!b.success) return reply.code(422).send(error('VALIDATION_FAILED', 'Invalid replay', z.flattenError(b.error)));
       const auth = req.auth as Auth;
