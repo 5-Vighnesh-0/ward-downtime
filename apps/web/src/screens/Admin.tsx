@@ -6,9 +6,9 @@ import { ApiError, request, type Net } from '../sync/device.ts';
 import type { SyncEngine } from '../sync/engine.ts';
 import { Banner, Button, Field, useEngine } from '../ui/kit.tsx';
 import { colourFromFile } from '../ui/logoColor.ts';
-import { AuditExport } from './Recovery.tsx';
+import { AuditExport, refusal } from './Recovery.tsx';
 
-const errText = (e: unknown) => (e instanceof ApiError ? `The ward server refused this (${e.code}).` : copy.needsServer);
+const errText = (e: unknown) => (e instanceof ApiError ? refusal(e, `The ward server refused this (${e.code}).`) : copy.needsServer);
 
 /** Loads JSON from the ward server; `reload` runs it again. */
 function useOnline<T>(net: Net, path: string): { data: T | null; error: string | null; reload: () => void } {
