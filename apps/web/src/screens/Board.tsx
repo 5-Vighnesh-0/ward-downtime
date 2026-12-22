@@ -2,9 +2,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { looksLikeIdentifier, type Bays, type Board } from '@wdb/shared';
 import { copy } from '../copy.en.ts';
+import type { LedgerEntry } from '../sync/db.ts';
 import type { SyncEngine } from '../sync/engine.ts';
-import { cardName, cardState, countLabel, FILTERS, groupByBay, matches, noteWords, notesFor, taskSummary, taskWords, type CardState, type Filter, type TaskSummary } from '../ui/bedState.ts';
+import { cardName, cardState, groupByBay, lateTaskBeds, matches, noteWords, notesFor, occupancy, recentActivity, taskSummary, taskWords, type CardState, type Filter, type TaskSummary } from '../ui/bedState.ts';
 import { Button, Field, Panel, useEngine } from '../ui/kit.tsx';
+import { Overview } from '../ui/Overview.tsx';
+
+const RECENT = 3; // changes listed in the overview
 
 const cardStyle: Record<CardState['kind'] | 'occupiedPending', string> = {
   empty: 'border-2 border-dashed border-border bg-transparent',
@@ -70,7 +74,7 @@ function BedCard({ id, selected, label, state, tasks, notes, onOpen }: { id: str
   );
 }
 
-export function BoardScreen({ engine, bays, isAdmin, canNote, onResolve, onPanel }: { onPanel?: ((open: boolean) => void) | undefined; engine: SyncEngine; bays: Bays | null; isAdmin: boolean; canNote: boolean; onResolve?: (() => void) | undefined }) {
+export function BoardScreen({ engine, bays, isAdmin, canNote, onResolve, onPanel, onOpenUnplaced, onOpenChanges }: { onPanel?: ((open: boolean) => void) | undefined; engine: SyncEngine; bays: Bays | null; isAdmin: boolean; canNote: boolean; onResolve?: (() => void) | undefined; onOpenUnplaced: () => void; onOpenChanges: () => void }) {
   const s = useEngine(engine);
   const [open, setOpen] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>('All');
@@ -78,7 +82,11 @@ export function BoardScreen({ engine, bays, isAdmin, canNote, onResolve, onPanel
   const beds = Object.entries(s.view.beds)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([id, bed]) => ({ id, label: bed.label, state: cardState(id, s.view, s.confirmed), tasks: taskSummary(s.view, id, now), notes: notesFor(s.view, id).length }));
-  const shown = beds.filter((b) => matches(filter, b.state));
+  const late = lateTaskBeds(s.view, now);
+  const shown = beds.filter((b) => matches(filter, b.state, late.has(b.id)));
+  const [recent, setRecent] = useState<LedgerEntry[]>([]);
+  // The confirmed board's number: the view's also counts unsent changes, so it can stay the same when one is confirmed.
+  useEffect(() => void engine.recentEntries(RECENT).then(setRecent), [engine, s.confirmed.atSeq]);
   // The page pads its content column while a bed is open, so notices and the last rows stay clear of the panel.
   useEffect(() => {
     onPanel?.(open !== null);
@@ -96,13 +104,18 @@ export function BoardScreen({ engine, bays, isAdmin, canNote, onResolve, onPanel
       <h1 className="sr-only">Beds</h1>
       {beds.length === 0 && <p>{copy.noBeds + (isAdmin ? ' Use Admin → Ward beds.' : '')}</p>}
       {beds.length > 0 && (
-        <div role="group" aria-label="Show beds" className="flex flex-wrap gap-2">
-          {FILTERS.filter((f) => f !== 'All').map((f) => (
-            <Button key={f} pressed={filter === f} variant={filter === f ? 'primary' : 'secondary'} onClick={() => setFilter(filter === f ? 'All' : f)}>
-              {countLabel(f, beds.filter((b) => matches(f, b.state)).length)}
-            </Button>
-          ))}
-        </div>
+        <Overview
+          occ={occupancy(s.view, s.confirmed)}
+          late={beds.reduce((n, b) => n + b.tasks.overdue, 0)}
+          conflicts={beds.filter((b) => matches('Conflict', b.state)).length}
+          notSent={beds.filter((b) => matches('Pending', b.state)).length}
+          waiting={Object.values(s.view.patients).filter((p) => p.where.kind === 'unplaced').length}
+          activity={recentActivity(s.outbox, recent, s.view, now, s.clockOffsetMs, RECENT)}
+          filter={filter}
+          onFilter={setFilter}
+          onOpenUnplaced={onOpenUnplaced}
+          onOpenChanges={onOpenChanges}
+        />
       )}
       {beds.length > 0 && shown.length === 0 && <p role="status">No beds match this filter.</p>}
       {groupByBay(shown, bays).map((g, i) => (
