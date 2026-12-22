@@ -17,7 +17,7 @@ export const SKEW_ALERT_MS = 120_000;
 const MIN = 60_000;
 const since = (ms: number) => new Date(Date.now() - ms);
 
-/** `demo` (FR-17) leaves out DEVICE_LAGGING and BACKUP_STALE: visitors' tablets come and go, and the demo has no backups. */
+/** `demo` (FR-17) leaves out CLOCK_SKEW, DEVICE_LAGGING and BACKUP_STALE: visitors' tablets come and go, and the demo has no backups. */
 export function createMonitor(db: Db, log: FastifyBaseLogger, demo = false) {
   const pushMs: number[] = []; // last 1000 push batches
   let raised = new Set<string>();
@@ -64,12 +64,16 @@ export function createMonitor(db: Db, log: FastifyBaseLogger, demo = false) {
 
     const devs = await db.select({ label: devices.label, offset: devices.lastClockOffsetMs, seen: devices.lastSeenAt }).from(devices).where(eq(devices.status, 'active'));
     for (const d of devs) {
-      if (d.offset !== null && Math.abs(d.offset) > SKEW_ALERT_MS) out.push({ code: 'CLOCK_SKEW', detail: `${d.label} clock is ${Math.round(d.offset / 1000)} s off` });
+      if (!demo && d.offset !== null && Math.abs(d.offset) > SKEW_ALERT_MS) out.push({ code: 'CLOCK_SKEW', detail: `${d.label} clock is ${Math.round(d.offset / 1000)} s off` });
       // shortcut: "lagging" = not seen for an hour; the server cannot see a tablet's unsent count. Add a device report if needed.
       if (!demo && d.seen && d.seen < since(60 * MIN)) out.push({ code: 'DEVICE_LAGGING', detail: `${d.label} not seen for over an hour` });
     }
 
-    if (chain && !chain.ok) out.push({ code: 'CHAIN_BREAK', detail: `log entry ${chain.firstBadSeq} does not verify (${chain.reason})` });
+    if (demo) {
+      // Several server copies share one database: the audit row shows on all of them, and the nightly reset clears it.
+      const [broken] = await db.select({ seq: auditLog.code }).from(auditLog).where(eq(auditLog.action, 'CHAIN_VERIFY_FAIL')).orderBy(desc(auditLog.auditId)).limit(1);
+      if (broken) out.push({ code: 'CHAIN_BREAK', detail: `log entry ${broken.seq} does not verify` });
+    } else if (chain && !chain.ok) out.push({ code: 'CHAIN_BREAK', detail: `log entry ${chain.firstBadSeq} does not verify (${chain.reason})` });
     // No backup yet is only stale once the server has been up for an hour (a fresh install has had no chance).
     const backup = await lastBackupAt();
     if (!demo && (backup ? backup < since(60 * MIN) : Date.now() - startedAt > 60 * MIN)) {
