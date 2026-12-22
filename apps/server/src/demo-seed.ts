@@ -1,12 +1,15 @@
 // Nightly reset of the recruiter demo (FR-17, SEC-33): wipes the database and loads a small synthetic ward.
 import { generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
 import { crc32, deflateSync } from 'node:zlib';
+import { sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import type pg from 'pg';
 import { formatHlc, nextHlc, signingInput, type AnyEvent, type Hlc } from '@wdb/shared';
 import { approveDevice } from './admin.ts';
 import { appendBatch } from './append.ts';
 import { fingerprint, hashPin, newToken, tokenHash } from './auth.ts';
-import { devices, sessions, staff, wardSettings } from './db/schema.ts';
+import { GENESIS_HASH } from './chain.ts';
+import { devices, logHead, sessions, staff, wardSettings } from './db/schema.ts';
 import type { Db } from './db.ts';
 import { assertDemoWard, DEMO_ACCENT, DEMO_BAYS, DEMO_HOSPITAL, DEMO_STAFF } from './demo.ts';
 import { runMigrations } from './migrate.ts';
@@ -46,23 +49,28 @@ function plainLogoPng(): Buffer {
   ]);
 }
 
-/** Empties every table and loads the demo ward. `owner` and `ownerDb` are the same owner-role connection pool. */
+/**
+ * Empties every table and loads the demo ward, together or not at all: a failed reset leaves yesterday's data.
+ * `owner` and `ownerDb` are the same owner-role connection pool.
+ */
 export async function resetDemo(owner: pg.Pool, ownerDb: Db, ward: string): Promise<void> {
   assertDemoWard(ward); // first: never wipe a ward server
-  await runMigrations(ownerDb);
-  // One query, so one transaction: the log is never empty while its head still points at the old end.
-  await owner.query(`
-    TRUNCATE events, audit_log, sessions, devices, staff, ward_settings RESTART IDENTITY CASCADE;
-    UPDATE log_head SET last_seq = 0, last_hash = decode(repeat('00', 32), 'hex');`);
+  await runMigrations(drizzle(owner));
+  await ownerDb.transaction(seed);
+}
+
+async function seed(db: Db): Promise<void> {
+  await db.execute(sql`TRUNCATE events, audit_log, sessions, devices, staff, ward_settings RESTART IDENTITY CASCADE`);
+  await db.update(logHead).set({ lastSeq: 0, lastHash: GENESIS_HASH });
 
   // Nobody knows these PINs: the demo staff only sign in with one tap.
   const { hash: pinHash, salt: pinSalt } = await hashPin(randomBytes(16).toString('hex'));
-  await ownerDb.insert(staff).values([
+  await db.insert(staff).values([
     { staffId: DEMO_STAFF.admin, role: 'admin', displayName: 'Demo admin', pinHash, pinSalt, status: 'active' },
     { staffId: DEMO_STAFF.charge, role: 'charge', displayName: 'Demo charge nurse', pinHash, pinSalt, status: 'active' },
     { staffId: DEMO_STAFF.nurse, role: 'nurse', displayName: 'Demo nurse', pinHash, pinSalt, status: 'active' },
   ]);
-  await ownerDb
+  await db
     .insert(wardSettings)
     .values({ id: 1, hospitalName: DEMO_HOSPITAL, accent: DEMO_ACCENT, logo: plainLogoPng(), logoType: 'image/png', bays: DEMO_BAYS, updatedBy: DEMO_STAFF.admin });
 
@@ -71,9 +79,9 @@ export async function resetDemo(owner: pg.Pool, ownerDb: Db, ward: string): Prom
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
   const raw = Buffer.from(publicKey.export({ format: 'jwk' }).x ?? '', 'base64url');
   const deviceId = randomUUID();
-  await ownerDb.insert(devices).values({ deviceId, publicKey: raw, fingerprint: fingerprint(raw), label: 'Demo seed' });
-  const tempPrefix = await approveDevice(ownerDb, deviceId);
-  await ownerDb.insert(sessions).values({ tokenHash: tokenHash(newToken()), staffId: DEMO_STAFF.admin, deviceId, expiresAt: new Date() });
+  await db.insert(devices).values({ deviceId, publicKey: raw, fingerprint: fingerprint(raw), label: 'Demo seed' });
+  const tempPrefix = await approveDevice(db, deviceId);
+  await db.insert(sessions).values({ tokenHash: tokenHash(newToken()), staffId: DEMO_STAFF.admin, deviceId, expiresAt: new Date() });
 
   let hlc: Hlc | null = null;
   const bodies: Pick<AnyEvent, 'type' | 'payload'>[] = [
@@ -96,6 +104,6 @@ export async function resetDemo(owner: pg.Pool, ownerDb: Db, ward: string): Prom
     } as AnyEvent;
     return { ...e, sig: sign(null, Buffer.from(signingInput(e)), privateKey).toString('base64url') };
   });
-  const out = await appendBatch(ownerDb, deviceId, events, { requestId: 'demo-seed' });
+  const out = await appendBatch(db, deviceId, events, { requestId: 'demo-seed' });
   if (!out.ok || out.results.some((r) => r.status !== 'appended')) throw new Error(`Demo seed refused: ${JSON.stringify(out)}`);
 }

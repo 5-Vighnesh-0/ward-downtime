@@ -32,6 +32,10 @@ async function leaveData(): Promise<void> {
   expect(out).toMatchObject({ ok: true, headSeq: 1 });
 }
 
+const counts = () =>
+  owner.query(`SELECT (SELECT count(*) FROM events) AS events, (SELECT count(*) FROM audit_log) AS audit, (SELECT count(*) FROM sessions) AS sessions,
+    (SELECT count(*) FROM devices) AS devices, (SELECT count(*) FROM staff) AS staff, (SELECT last_seq FROM log_head) AS head`).then((r) => r.rows[0]);
+
 describe('resetDemo', () => {
   it('replaces everything with the demo ward', async () => {
     await leaveData();
@@ -66,13 +70,22 @@ describe('resetDemo', () => {
 
   it('refuses a ward that is not a demo before it changes anything (SEC-33)', async () => {
     await leaveData();
-    const counts = () =>
-      owner.query(`SELECT (SELECT count(*) FROM events) AS events, (SELECT count(*) FROM audit_log) AS audit, (SELECT count(*) FROM sessions) AS sessions,
-        (SELECT count(*) FROM devices) AS devices, (SELECT count(*) FROM staff) AS staff, (SELECT last_seq FROM log_head) AS head`).then((r) => r.rows[0]);
     const before = await counts();
     await expect(resetDemo(owner, ownerDb, 'Ward 7')).rejects.toThrow(/Demo/);
     expect(await counts()).toEqual(before);
     expect(before).toMatchObject({ events: '1', staff: '1', head: '1' });
+  });
+
+  it('keeps the old data when the new data cannot be loaded', async () => {
+    await leaveData();
+    const before = await counts();
+    await owner.query('ALTER TABLE ward_settings ADD CONSTRAINT test_refuse CHECK (false) NOT VALID');
+    try {
+      await expect(resetDemo(owner, ownerDb, 'Demo Ward')).rejects.toThrow();
+    } finally {
+      await owner.query('ALTER TABLE ward_settings DROP CONSTRAINT test_refuse');
+    }
+    expect(await counts()).toEqual(before);
   });
 });
 
