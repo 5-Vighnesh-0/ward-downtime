@@ -536,7 +536,7 @@ Base path `/api/v1`. JSON only. Every error uses one shape: `{"error":{"code":"�
 | `GET /cron/reset` | `Authorization: Bearer <CRON_SECRET>`, demo mode only | Nightly reset: empty the database and load the demo seed (§9.11) |
 | `GET /cron/verify-chain` | `Authorization: Bearer <CRON_SECRET>`, demo mode only | Daily hash-chain check (§9.6) |
 
-The last three routes answer `404` outside demo mode. In demo mode some admin routes answer `403 DEMO_BLOCKED` ("Not available in the demo"); §9.11 lists them.
+The last three routes answer `404` outside demo mode; the two `/cron` routes also on Vercel previews. In demo mode some admin routes answer `403 DEMO_BLOCKED` ("Not available in the demo"); §9.11 lists them.
 
 ### 5.3 Push: request, response, idempotency
 
@@ -628,7 +628,7 @@ Other per-event statuses: `{"status":"duplicate","serverSeq":97}` and `{"status"
 | Push rate | 60 req/min per device |
 | Pull rate | 120 req/min per device |
 | SSE | 1 stream per device (a new one closes the old) |
-| Enrollment | 10 req/hour per source IP. In demo mode, one-tap sign-ins count toward the same 10 |
+| Enrollment | 10 req/hour per source IP. In demo mode: 60 req/hour, shared by enrollment and one-tap sign-in, because visitors behind one office address share it |
 | Sign-in | 5 failures per staff → 15 min lockout; 20 failures per device per 15 min → device sign-in paused. Each attempt claims its place in the staff failure count (and the attempt reaching 5 sets the lock) before the PIN is checked, and one tablet's sign-ins run one at a time, so a burst cannot get past either limit (fixed 2026-11-16). No request rate limit: one keyed on the device ID in the unverified header would let anyone block a tablet's sign-in |
 | Append queue | > 500 waiting batches → `503 BACKPRESSURE` + `Retry-After: 5` |
 | Flood alert | > 300 events/min from one device (§13.3) |
@@ -1068,10 +1068,11 @@ Demo mode is the `demo` option of `buildApp`. `main.ts` (the ward install) never
 - **Start-up.** The server refuses to start in demo mode unless the ward name starts with "Demo". When it starts, it logs a `demo_mode` warning.
 - **Enrollment.** There is no approver, so the server approves each new tablet at once (audited as `DEVICE_APPROVE` with code `demo`). The reply still says `pending`; the next status poll says `active`. The app enrolls by itself as "Demo tablet" and shows no set-up screen.
 - **Sign-in.** "Try as nurse", "Try as charge nurse" and "Try as admin" sign in as fixed demo staff without a PIN. The tablet must still sign the request with its own key, and roles are enforced as in §9.5.
+- **Limit.** Enrollment and one-tap sign-in share 60 requests an hour per source IP (§5.7). The ward keeps 10 for enrollment.
 - **No lock screen.** Demo staff have no PIN to unlock with. Lock, the idle timeout and a reload sign the visitor out and show the Try-as buttons. Unsent changes stay on the tablet.
 - **Blocked actions** (`403 DEMO_BLOCKED`), because they could lock other visitors out: revoking a tablet, changing staff (role, status or PIN), changing the branding or the logo, queue import, recovery replay and recovery end. Adding staff, approving tablets, exports and resolving conflicts still work.
 - **Hidden alerts.** `DEVICE_LAGGING` and `BACKUP_STALE` are not raised in demo mode: visitors' tablets come and go, and the demo has no backups. All other alerts (§13.3) work as on a ward.
-- **Scheduled jobs.** The nightly reset and the chain check need `Authorization: Bearer <CRON_SECRET>`; anything else gets `401`. After a reset the server no longer knows earlier tablets, so on the next sign-in the app deletes its local data, unsent changes included, and enrolls again.
+- **Scheduled jobs.** The nightly reset and the chain check need `Authorization: Bearer <CRON_SECRET>`; anything else gets `401`. They exist only on the production deployment; previews share its database and answer `404`. After a reset the server no longer knows earlier tablets, so on the next sign-in the app deletes its local data, unsent changes included, and enrolls again.
 - **Go offline.** A switch in the app makes every request fail and ends the live stream until it is switched back. Changes queue as they would in a real outage. In Safari before 17.4 (no `AbortSignal.any`) requests already open are not cut.
 
 ---
@@ -1277,7 +1278,7 @@ The ward install above is the product. Vercel hosts one extra, public copy of th
 | Tablet app | Caddy | Vercel's CDN, same domain as the API |
 | Server | One Fastify process (`main.ts`) | The same `buildApp` in one Vercel Function; several copies may run. Entry: `apps/server/src/vercel.ts`, bundled by `build:vercel` into `apps/server/dist/vercel.js`, which `api/index.js` re-exports (Vercel's own build of the `.ts` sources crashed) |
 | Database | Postgres 16 container | Neon Postgres (18.7 at the test deploy; tests run on 16). Requests use the `wdb_app` role, migrations and the reset use the owner. Preview and production deployments share one database |
-| Migrations | `migrate` service | In every Vercel build, previews included, so a deploy never goes live on an old schema |
+| Migrations | `migrate` service | In production builds only (`VERCEL_ENV=production`), so production never goes live on an old schema. Previews use the shared database as it is |
 | Live updates | In-memory signal | The same, plus `streamPollMs` and `streamMaxMs` (§5.6) |
 | Security headers | `deploy/Caddyfile` | `vercel.json`, same values; keep the two in step |
 | TLS | TLS 1.3 only, ward CA | Vercel's certificate. Vercel also accepts TLS 1.2 ([Vercel encryption](https://vercel.com/docs/encryption)), so SEC-1 is met by the ward install only |

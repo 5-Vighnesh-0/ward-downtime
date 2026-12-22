@@ -19,7 +19,8 @@ point it at a ward's database. How it differs from the ward install: design.md �
 2. Add the Neon integration to the project: one database, in the same region as the function (`iad1` at the test
    deploy). It sets `DATABASE_URL` and `DATABASE_URL_UNPOOLED`. Do not rename or override them.
 3. Add the settings below in Project Settings, Environment Variables. Never commit them.
-4. Deploy. The build runs the migrations and sets the `wdb_app` password.
+4. Deploy to **production** first. Only a production build runs the migrations and sets the `wdb_app` password; before
+   that, no deployment can reach the database.
 5. Load the demo data once (next section), then run the live check.
 
 | Setting | Set by | Value |
@@ -55,7 +56,7 @@ Until this has run, the Try-as buttons fail (`DEMO_NOT_SEEDED`).
 deploy/check-vercel.sh https://<demo host>
 ```
 
-It checks the security headers, the HTTPS redirect, demo mode, and that the API and the scheduled jobs refuse
+Use the production address; on a preview the scheduled-job checks fail. It checks the security headers, the HTTPS redirect, demo mode, and that the API and the scheduled jobs refuse
 strangers. Every line must say `ok`. Then open the address, tap Try as nurse, tap Go offline, admit a patient, and
 go back online: "Not sent" must clear.
 
@@ -71,10 +72,12 @@ different hours: the chain check must not run during the reset. They run on the 
 
 ## Previews share the production database
 
-- Every build, previews included, runs its migrations on the one database. Do not build a branch with a schema change
-  you are not ready to have live.
-- Every build also sets the `wdb_app` password. Use the same `WDB_APP_PASSWORD` for Preview and Production, or a
-  preview build cuts production off.
+- Only production builds run migrations and set the `wdb_app` password. A preview uses the database as it is, so a
+  preview of a branch with a schema change may fail.
+- Use the same `WDB_APP_PASSWORD` for Preview and Production, or previews cannot connect.
+- What visitors do on a preview changes the live demo's data.
+- The scheduled-job addresses answer 404 on a preview. Load the demo data, and run `check-vercel.sh`, on the production
+  address only.
 - `WDB_ORIGIN` must match the address in use. On a preview address with production's `WDB_ORIGIN`, sign-in and changes
   are refused.
 - Keep Deployment Protection on Standard Protection: previews need a Vercel login, the production domain stays public.
@@ -84,7 +87,8 @@ different hours: the chain check must not run during the reset. They run on the 
 - `CRON_SECRET`: change it in Vercel, then redeploy. Vercel and the server both use the new value from that deploy on.
   Check that the next scheduled run answers 200.
 - `WDB_APP_PASSWORD`: change it for Preview and Production, then redeploy production at once. The live copy cannot open
-  new database connections from the moment the build sets the new password until the new deploy is live.
+  new database connections from the moment the build sets the new password until the new deploy is live. Previews built
+  before the change stop working; redeploy the ones you need.
 
 ## Take the demo down
 
@@ -96,7 +100,7 @@ different hours: the chain check must not run during the reset. They run on the 
 
 - The function may run for 300 seconds, the most the Hobby plan allows. The server closes live streams before that and
   the app reconnects.
-- Request limits count per server copy, so they are looser than on a ward (design.md §5.7).
+- Enrollment and one-tap sign-in share 60 requests an hour per network address. Request limits count per server copy, so they are looser than on a ward (design.md §5.7).
 - Costs, and whether the free Vercel and Neon plans are enough: NOT VERIFIED.
 
 Sources, read 2026-12-22: [cron limits](https://vercel.com/docs/schedules/cron-jobs/usage-and-pricing),

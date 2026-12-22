@@ -1,6 +1,7 @@
 #!/bin/sh
 # SEC-T-HDR and SEC-33 (design.md §9.3, §9.11) against the live recruiter demo on Vercel: the same security headers
 # as deploy/Caddyfile, HTTP redirected, demo mode on, the API and the scheduled jobs refusing strangers.
+# For the production address only: previews have no scheduled jobs (404) and may need a Vercel login.
 # TLS versions are Vercel's and are not checked. Usage: deploy/check-vercel.sh https://<demo host>
 set -u # no -e: a failed check must not stop the others
 case "${1:-}" in
