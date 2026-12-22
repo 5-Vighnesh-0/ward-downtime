@@ -122,11 +122,11 @@ describe('one-tap sign-in and auto-approval (FR-17)', () => {
     }
   });
 
-  it('shares one limit of 10 an hour per client between enrolment and demo sign-in (SEC-23)', async () => {
+  it('shares one limit of 60 an hour per client between enrolment and demo sign-in (SEC-23)', async () => {
     const app = buildApp(app_.db, { origin: ORIGIN, demo: true, ward: 'Demo Ward' });
     try {
       const post = (url: string) => app.inject({ method: 'POST', url, headers: CSRF, payload: {} });
-      for (let i = 0; i < 5; i++) {
+      for (let i = 0; i < 30; i++) {
         expect((await post('/api/v1/devices')).statusCode).toBe(422);
         expect((await post('/api/v1/demo/signin')).statusCode).toBe(422);
       }

@@ -211,7 +211,8 @@ export function buildApp(db: Db, opts: AppOptions): FastifyInstance {
     const byDevice = (req: FastifyRequest) => req.auth?.deviceId ?? req.ip;
 
     // SEC-23: one handler, so enrolment and demo sign-in share one counter per client (groupId does not do this in memory).
-    const enrolLimit = api.rateLimit({ max: 10, timeWindow: '1 hour' });
+    // The demo allows more: visitors behind one office address share it, and each uses one for enrolment and one per role.
+    const enrolLimit = api.rateLimit({ max: opts.demo ? 60 : 10, timeWindow: '1 hour' });
 
     // --- Enrollment (SEC-4) ---
     api.post('/api/v1/devices', { onRequest: enrolLimit }, async (req, reply) => {
