@@ -1280,7 +1280,7 @@ The ward install above is the product. Vercel hosts one extra, public copy of th
 |---|---|---|
 | Tablet app | Caddy | Vercel's CDN, same domain as the API |
 | Server | One Fastify process (`main.ts`) | The same `buildApp` in one Vercel Function; several copies may run. Entry: `apps/server/src/vercel.ts`, bundled by `build:vercel` into `apps/server/dist/vercel.js`, which `api/index.js` re-exports (Vercel's own build of the `.ts` sources crashed) |
-| Database | Postgres 16 container | Neon Postgres (18.7 at the test deploy; tests run on 16). Requests use the `wdb_app` role, migrations and the reset use the owner. Preview and production deployments share one database |
+| Database | Postgres 16 container | Neon Postgres 18 (18.7 at the test deploy). CI and the normal test database stay on 16, like the ward; the server suite also passed on Postgres 18.6 on 2026-12-22 (136 tests, commit `aa6a54e`). Requests use the `wdb_app` role, migrations and the reset use the owner. Preview and production deployments share one database |
 | Migrations | `migrate` service | In production builds only (`VERCEL_ENV=production`), so production never goes live on an old schema. Previews use the shared database as it is |
 | Live updates | In-memory signal | The same, plus `streamPollMs` and `streamMaxMs` (§5.6) |
 | Security headers | `deploy/Caddyfile` | `vercel.json`, same values; keep the two in step |

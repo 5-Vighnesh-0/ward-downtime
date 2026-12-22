@@ -25,6 +25,8 @@ point it at a ward's database. How it differs from the ward install: design.md Â
    fail**: the database and the settings do not exist yet.
 3. Add the Neon integration to the project: one database, in the same region as the function (`iad1` at the test
    deploy). It sets `DATABASE_URL` and `DATABASE_URL_UNPOOLED`. Do not rename or override them.
+   Neon creates Postgres 18 (18.7 at the test deploy); the ward and CI use 16. The server tests also passed on Postgres
+   18.6 on 2026-12-22 (commit `aa6a54e`).
 4. Add the settings below in Project Settings, Environment Variables. Never commit them.
 5. On the same page, turn on **Enable access to System Environment Variables**. Without it the build does not know it is
    a production build: it skips the migrations and the `wdb_app` password, and the scheduled jobs answer 404.
