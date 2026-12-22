@@ -174,3 +174,50 @@ test('A11Y-01: axe finds no serious or critical issue on demo sign-in or the off
   await admit(page, 3, 'Imani Calloway');
   expect(await axe()).toEqual([]);
 });
+
+const focusLost = (page: Page) => page.evaluate(() => !document.activeElement || document.activeElement === document.body);
+
+/** Tab (or Shift+Tab) until `name` has focus, checking that every stop shows a focus ring (WCAG 2.4.7). */
+async function tabTo(page: Page, name: string, key: 'Tab' | 'Shift+Tab' = 'Tab'): Promise<void> {
+  const target = page.getByRole('button', { name, exact: true });
+  for (let i = 0; i < 40; i++) {
+    await page.keyboard.press(key);
+    if (await focusLost(page)) continue; // past the last control, before starting again from the top
+    const { text, ring } = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement;
+      const s = getComputedStyle(el);
+      return { text: el.textContent, ring: s.outlineStyle !== 'none' && s.outlineWidth !== '0px' };
+    });
+    expect(ring, `focus ring on "${text}"`).toBe(true);
+    if (await target.evaluate((el) => el === document.activeElement)) return;
+  }
+  throw new Error(`${key} never reached ${name}`);
+}
+
+test('keyboard only: sign in, go offline and back, sign out, without losing focus (NFR-A11y)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', 'WebKit does not Tab to buttons unless the macOS "keyboard navigation" setting is on');
+  await page.goto('/');
+  await expect(tryAs(page, 'nurse')).toBeVisible();
+  await tabTo(page, 'Try as nurse');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Beds', exact: true })).toBeVisible();
+  await expect.soft.poll(() => focusLost(page), 'focus lost to the page body after sign-in').toBe(false);
+
+  await tabTo(page, 'Go offline', 'Shift+Tab'); // it is above the board, and Firefox does not wrap at the last control
+  await page.keyboard.press('Enter');
+  const on = page.getByRole('button', { name: 'Go back online' });
+  await expect(on).toHaveAttribute('aria-pressed', 'true');
+  await expect(on).toBeFocused();
+  await page.waitForTimeout(700); // past the double-tap guard
+  await page.keyboard.press('Space');
+  const off = page.getByRole('button', { name: 'Go offline' });
+  await expect(off).toHaveAttribute('aria-pressed', 'false');
+  await expect(off).toBeFocused();
+
+  await tabTo(page, 'S-0903');
+  await page.keyboard.press('Enter');
+  await tabTo(page, 'Sign out');
+  await page.keyboard.press('Enter');
+  await expect(tryAs(page, 'nurse')).toBeVisible();
+  await expect.soft.poll(() => focusLost(page), 'focus lost to the page body after sign-out').toBe(false);
+});
