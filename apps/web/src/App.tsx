@@ -91,7 +91,7 @@ export function App() {
         <section aria-label="Demo" className="sticky top-0 z-40 flex min-h-14 items-center justify-between gap-3 border-b border-border bg-surface-raised px-4 py-0.5">
           <p role="note" className="text-sm">{copy.demoLine}</p>
           <span className="shrink-0">
-            <Button pressed={offline} onClick={toggleOffline}>{offline ? copy.goOnline : copy.goOffline}</Button>
+            <Button onClick={toggleOffline}>{offline ? copy.goOnline : copy.goOffline}</Button>
           </span>
         </section>
       )}
@@ -108,7 +108,7 @@ export function App() {
 type Tab = 'board' | 'conflicts' | 'unplaced' | 'changes' | 'recovery' | 'audit' | 'admin';
 
 // FR-17: the demo line sits above the sticky header, so the header, rail, bed panel and focus margin move down by its height.
-const DEMO_OFFSETS = '[&_*]:scroll-mt-32! min-[900px]:[&_dialog:not(:modal)]:top-28 min-[900px]:[&_dialog:not(:modal)]:h-[calc(100vh-7rem)]';
+const DEMO_OFFSETS = '[&_*]:scroll-mt-32! [&_dialog:not(:modal)]:max-h-[calc(100vh-7rem)] min-[900px]:[&_dialog:not(:modal)]:top-28 min-[900px]:[&_dialog:not(:modal)]:h-[calc(100vh-7rem)]';
 
 function Ready({ engine, branding, showBranding }: { engine: SyncEngine; branding: Branding; showBranding: (b: Branding) => void }) {
   const demo = branding.demo === true;
@@ -222,6 +222,10 @@ function Ready({ engine, branding, showBranding }: { engine: SyncEngine; brandin
     if (demo && locked) void engine.signOut().finally(() => setLocked(false));
   }, [demo, locked, engine]);
 
+  // The next person to sign in starts on the board, not on a screen their role may not have.
+  useEffect(() => {
+    if (!session) setTab('board');
+  }, [session]);
   useFocusHeading(session && !locked ? 'board' : null); // the screens in Access.tsx do this themselves
 
   if (s.alert === 'DEVICE_REVOKED') return <main className="p-6 text-xl font-semibold">{copy.revoked}</main>;
@@ -269,7 +273,7 @@ function Ready({ engine, branding, showBranding }: { engine: SyncEngine; brandin
 
   const notices: { id: string; key: NoticeKey; tone: 'info' | 'warn' | 'error'; content: ReactNode }[] = [];
   if (warn)
-    notices.push({ id: 'idle', key: 'idle', tone: 'warn', content: (<><span role="alert">{copy.idleWarning}</span><Button variant="primary" onClick={() => setWarn(false)}>Stay signed in</Button></>) });
+    notices.push({ id: 'idle', key: 'idle', tone: 'warn', content: (<><span role="alert">{demo ? copy.demoIdleWarning : copy.idleWarning}</span><Button variant="primary" onClick={() => setWarn(false)}>Stay signed in</Button></>) });
   if (s.alert === 'CHAIN_FORK') notices.push({ id: 'chainFork', key: 'chainFork', tone: 'error', content: copy.chainFork });
   if (s.alert === 'STORAGE_LOST') notices.push({ id: 'storageLost', key: 'storageLost', tone: 'error', content: copy.storageLost });
   if (s.online)
@@ -281,7 +285,7 @@ function Ready({ engine, branding, showBranding }: { engine: SyncEngine; brandin
   if ((stale || s.unsynced >= 20) && tab !== 'changes')
     notices.push({ id: 'unsynced', key: 'unsynced', tone: 'warn', content: (<>{copy.unsyncedWarning(s.unsynced, Math.max(staleMin, 0))}<Button onClick={() => setTab('changes')}>Save to file</Button></>) });
   if (s.clockOffsetMs !== null && Math.abs(s.clockOffsetMs) > 120_000) notices.push({ id: 'clockSkew', key: 'clockSkew', tone: 'warn', content: copy.clockSkew(s.clockOffsetMs) });
-  if (!persisted) notices.push({ id: 'persist', key: 'persist', tone: 'warn', content: copy.persist });
+  if (!persisted && !demo) notices.push({ id: 'persist', key: 'persist', tone: 'warn', content: copy.persist });
   if (update)
     notices.push({ id: 'update', key: 'update', tone: 'info', content: (<>{copy.updateReady}<Button variant="primary" disabled={sending} onClick={update}>Install update</Button></>) });
 
@@ -306,8 +310,8 @@ function Ready({ engine, branding, showBranding }: { engine: SyncEngine; brandin
           </Button>
           {menu && (
             <div className="absolute top-full right-0 z-20 mt-1 flex w-44 flex-col gap-2 rounded-xl border border-border bg-surface p-2 shadow-lg">
-              <Button wide onClick={() => (setMenu(false), setLocked(true))}>Lock</Button>
-              <Button wide onClick={() => (setMenu(false), engine.signOut())}>Sign out</Button>
+              {!demo && <Button wide onClick={() => (setMenu(false), setLocked(true))}>Lock</Button>}
+              <Button wide onClick={() => (setMenu(false), demo ? setLocked(true) : engine.signOut())}>Sign out</Button>
             </div>
           )}
         </div>

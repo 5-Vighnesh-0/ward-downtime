@@ -44,6 +44,7 @@ export const copy = {
   noUnplaced: 'Everyone has a bed. Patients not kept after a conflict appear here.',
   // FR-17 hosted demo
   demoLine: 'Demo · synthetic data · resets every night',
+  demoIdleWarning: 'Signing out in 30 seconds because no one has used this tablet.',
   goOffline: 'Go offline',
   goOnline: 'Go back online',
   tryDemo: 'Try the demo',
