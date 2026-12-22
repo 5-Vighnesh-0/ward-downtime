@@ -62,7 +62,7 @@ export async function startDemo(): Promise<void> {
 
 /** Runs the nightly reset through its real route. */
 export async function resetDemoWard(): Promise<void> {
-  const res = await fetch(`http://127.0.0.1:${API_PORT}/api/v1/cron/reset`, { headers: { authorization: `Bearer ${CRON_SECRET}` } });
+  const res = await fetch(`http://127.0.0.1:${API_PORT}/api/v1/cron/reset`, { headers: { authorization: `Bearer ${CRON_SECRET}` } }); // nosemgrep: typescript.react.security.react-insecure-request.react-insecure-request -- test traffic to 127.0.0.1; the server is plain HTTP behind Caddy by design
   if (!res.ok) throw new Error(`demo reset answered ${res.status}: ${await res.text()}`);
 }
 
