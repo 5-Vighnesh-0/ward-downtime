@@ -1,0 +1,176 @@
+// The recruiter demo as a visitor sees it (FR-17, SEC-33), against the Vercel entry in demo mode.
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+import { admit, owner, resetDb, resetDemoWard, serverBoard, staffMenu, startDemo, stopApi, swReady, tab } from './support.ts';
+
+test.beforeEach(startDemo);
+test.afterAll(async () => {
+  await stopApi();
+  await resetDb(); // the other specs share this database; the cascade must also clear the demo's branding
+  expect((await owner.pool.query('SELECT 1 FROM ward_settings')).rowCount).toBe(0);
+});
+
+type TryAs = 'nurse' | 'charge nurse' | 'admin';
+const tryAs = (page: Page, role: TryAs) => page.getByRole('button', { name: `Try as ${role}`, exact: true });
+
+async function enter(page: Page, role: TryAs): Promise<void> {
+  await tryAs(page, role).click();
+  await expect(page.getByRole('heading', { name: 'Beds', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Bed 1, .*, confirmed$/ })).toBeVisible(); // the ward's log has arrived
+}
+
+/** Records if the page ever shows one of these texts, even for a moment. Call before the first page.goto. */
+async function watchFor(page: Page, texts: string[]): Promise<() => Promise<string[]>> {
+  await page.addInitScript((wanted) => {
+    const seen = new Set<string>();
+    Object.assign(window, { seenTexts: seen });
+    new MutationObserver(() => {
+      for (const t of wanted) if (document.body?.textContent?.includes(t)) seen.add(t);
+    }).observe(document, { childList: true, subtree: true, characterData: true });
+  }, texts);
+  return () => page.evaluate(() => [...(window as unknown as { seenTexts: Set<string> }).seenTexts]);
+}
+
+test('a new visitor lands on the Try-as buttons, and each role reaches the board with its own side rail', async ({ page }) => {
+  const seen = await watchFor(page, ['Tablet name', 'Waiting for approval', 'Try the demo']);
+  await page.goto('/');
+  for (const [role, staffId, rail] of [
+    ['nurse', 'S-0903', ['Board', 'Unplaced', 'My changes']],
+    ['charge nurse', 'S-0902', ['Board', 'Unplaced', 'My changes', 'Conflicts (0)', 'More', 'Recovery', 'Audit']],
+    ['admin', 'S-0901', ['Board', 'Unplaced', 'My changes', 'Conflicts (0)', 'More', 'Recovery', 'Audit', 'Admin']],
+  ] as const) {
+    await enter(page, role);
+    await expect(page.getByRole('button', { name: staffId, exact: true })).toBeVisible();
+    const nav = page.getByRole('navigation', { name: 'Screens' });
+    const closed = nav.getByRole('button', { name: 'More', exact: true, expanded: false });
+    if (role !== 'nurse' && (await closed.isVisible())) await closed.click(); // it stays open for the next role
+    await expect.poll(async () => (await nav.getByRole('button').allTextContents()).map((t) => t.replace(/^\S+ /, ''))).toEqual(rail); // without the icon
+    await staffMenu(page, 'Sign out');
+  }
+  await expect(tryAs(page, 'nurse')).toBeVisible();
+  expect(await seen()).toEqual(['Try the demo']); // never the ward's set-up; the third text proves the watch works
+});
+
+test('Go offline: changes stay on each side of the switch until the tablet is back online', async ({ browser }) => {
+  const a = await (await browser.newContext()).newPage();
+  const b = await (await browser.newContext()).newPage();
+  for (const [page, role] of [[a, 'nurse'], [b, 'charge nurse']] as const) {
+    await page.goto('/');
+    await enter(page, role);
+  }
+  await a.getByRole('button', { name: 'Go offline' }).click();
+  await expect(a.getByRole('button', { name: 'Go back online' })).toHaveAttribute('aria-pressed', 'true');
+  const calls: string[] = [];
+  a.on('request', (r) => r.url().includes('/api/') && calls.push(r.url()));
+
+  await admit(a, 3, 'Imani Calloway');
+  const waiting = a.getByRole('button', { name: /^Bed 3, Imani Calloway, not sent/ });
+  await expect(waiting.getByText('Not sent')).toBeVisible();
+  await expect(a.getByText('Offline · 1 not sent')).toBeVisible();
+
+  await admit(b, 5, 'Rowan Ashby');
+  await expect(b.getByRole('button', { name: 'Bed 5, Rowan Ashby, confirmed' })).toBeVisible();
+  await a.waitForTimeout(1500); // several stream polls: long enough for either change to cross if it could
+  await expect(b.getByRole('button', { name: 'Bed 3, empty' })).toBeVisible();
+  await expect(a.getByRole('button', { name: 'Bed 5, empty' })).toBeVisible();
+  await expect(waiting).toBeVisible();
+  expect(calls).toEqual([]);
+
+  await a.getByRole('button', { name: 'Go back online' }).click();
+  await expect(a.getByText('Online · all sent')).toBeVisible({ timeout: 20_000 });
+  for (const page of [a, b])
+    for (const card of ['Bed 3, Imani Calloway, confirmed', 'Bed 5, Rowan Ashby, confirmed'])
+      await expect(page.getByRole('button', { name: card })).toBeVisible({ timeout: 20_000 });
+  await a.context().close();
+  await b.context().close();
+});
+
+test('an admin cannot disable a staff member (SEC-33)', async ({ page }) => {
+  await page.goto('/');
+  await enter(page, 'admin');
+  await tab(page, 'Admin');
+  const nurse = page.getByRole('listitem').filter({ hasText: 'S-0903' });
+  await nurse.getByRole('button', { name: 'Disable' }).click();
+  await expect(page.getByText('Not available in the demo')).toBeVisible();
+  await expect(nurse.getByRole('button', { name: 'Disable' })).toBeVisible();
+  const { rows } = await owner.pool.query(`SELECT status FROM staff WHERE staff_id = 'S-0903'`);
+  expect(rows).toEqual([{ status: 'active' }]);
+});
+
+test('after the nightly reset a returning browser sets itself up again', async ({ context }) => {
+  const before = await context.newPage();
+  await before.goto('/');
+  await enter(before, 'nurse');
+  await admit(before, 3, 'Imani Calloway');
+  await expect(before.getByRole('button', { name: 'Bed 3, Imani Calloway, confirmed' })).toBeVisible();
+  await before.close();
+
+  await resetDemoWard();
+  const page = await context.newPage();
+  await page.goto('/');
+  // The first tap finds that the server forgot this tablet; the page reloads itself and enrols again.
+  const reloaded = page.waitForEvent('load');
+  await tryAs(page, 'nurse').click();
+  await reloaded;
+  await enter(page, 'nurse');
+  await expect(page.getByRole('button', { name: 'Bed 3, empty' })).toBeVisible(); // yesterday's change is gone
+  await admit(page, 5, 'Rowan Ashby');
+  await expect(page.getByRole('button', { name: 'Bed 5, Rowan Ashby, confirmed' })).toBeVisible();
+});
+
+test('reloading while signed in shows the Try-as buttons, never a PIN lock, and keeps unsent changes', async ({ page }) => {
+  const seen = await watchFor(page, ['Enter your PIN to continue', 'Try the demo']);
+  await page.goto('/');
+  await enter(page, 'nurse');
+  await page.reload();
+  await expect(tryAs(page, 'nurse')).toBeVisible();
+  expect(await seen()).toEqual(['Try the demo']); // the watch restarts with the page
+
+  // With no network, so the reload cannot send the change with the session it still has.
+  await enter(page, 'nurse');
+  await swReady(page);
+  await page.context().setOffline(true);
+  await admit(page, 3, 'Imani Calloway');
+  await page.reload();
+  await expect(tryAs(page, 'nurse')).toBeVisible();
+  expect(await seen()).toEqual(['Try the demo']);
+  expect((await serverBoard()).beds.B03?.status).toBe('empty');
+  await page.context().setOffline(false);
+  await enter(page, 'nurse');
+  await expect(page.getByRole('button', { name: 'Bed 3, Imani Calloway, confirmed' })).toBeVisible({ timeout: 20_000 });
+});
+
+/** The demo line and the switch stay in view, also after scrolling to the end of the screen. */
+async function expectDemoBar(page: Page): Promise<void> {
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  const bar = page.getByRole('region', { name: 'Demo' });
+  await expect(bar.getByText('Demo · synthetic data · resets every night')).toBeInViewport();
+  await expect(bar.getByRole('button', { name: /^Go (offline|back online)$/ })).toBeInViewport();
+}
+
+test('the demo line and the offline switch are on every screen', async ({ page }) => {
+  await page.goto('/');
+  await expect(tryAs(page, 'admin')).toBeVisible();
+  await expectDemoBar(page);
+  await enter(page, 'admin');
+  await expectDemoBar(page);
+  for (const screen of ['Unplaced', 'My changes', 'Conflicts', 'Recovery', 'Audit', 'Admin']) {
+    await tab(page, screen);
+    await expectDemoBar(page);
+  }
+});
+
+test('A11Y-01: axe finds no serious or critical issue on demo sign-in or the offline board', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'the DOM is the same in every browser; one engine is enough for axe');
+  const axe = async () => {
+    const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+    return r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
+  };
+  await page.goto('/');
+  await expect(tryAs(page, 'nurse')).toBeVisible();
+  expect(await axe()).toEqual([]);
+  await enter(page, 'nurse');
+  await page.getByRole('button', { name: 'Go offline' }).click();
+  await admit(page, 3, 'Imani Calloway');
+  expect(await axe()).toEqual([]);
+});

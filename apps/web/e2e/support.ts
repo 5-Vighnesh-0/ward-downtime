@@ -26,9 +26,12 @@ let api: ChildProcess | null = null;
 /** Starts `node apps/server/src/main.ts`, the same entry point as production, and waits until it listens. */
 export async function startApi(): Promise<void> {
   if (api) return;
-  const main = fileURLToPath(new URL('../../server/src/main.ts', import.meta.url));
-  const child = spawn(process.execPath, [main], {
-    env: { ...process.env, DATABASE_URL: APP_URL, WDB_ORIGIN: 'https://localhost:4173', PORT: String(API_PORT) },
+  await launch('../../server/src/main.ts', { DATABASE_URL: APP_URL });
+}
+
+async function launch(entry: string, env: Record<string, string>): Promise<void> {
+  const child = spawn(process.execPath, [fileURLToPath(new URL(entry, import.meta.url))], {
+    env: { ...process.env, WDB_ORIGIN: 'https://localhost:4173', PORT: String(API_PORT), ...env },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   api = child;
@@ -36,6 +39,30 @@ export async function startApi(): Promise<void> {
     child.stdout?.on('data', (d: Buffer) => String(d).includes('listening') && resolve());
     child.on('exit', (code) => reject(new Error(`api exited ${code}`)));
   });
+}
+
+const CRON_SECRET = 'e2e-only-not-a-secret'; // throwaway: this server only listens on localhost during the tests
+
+/** FR-17: a freshly started recruiter demo (so its request counts start at 0) with the demo ward loaded. */
+export async function startDemo(): Promise<void> {
+  await stopApi();
+  await launch('./demo-server.ts', {
+    DATABASE_URL: OWNER_URL, // like Neon's; the entry swaps in wdb_app for requests
+    DATABASE_URL_UNPOOLED: OWNER_URL,
+    WDB_APP_PASSWORD: 'unused', // the test database trusts localhost
+    WDB_DEMO: '1',
+    WDB_WARD_NAME: 'Demo Ward',
+    VERCEL_ENV: 'production', // the reset route exists only there
+    CRON_SECRET,
+    WDB_STREAM_POLL_MS: '200',
+  });
+  await resetDemoWard();
+}
+
+/** Runs the nightly reset through its real route. */
+export async function resetDemoWard(): Promise<void> {
+  const res = await fetch(`http://127.0.0.1:${API_PORT}/api/v1/cron/reset`, { headers: { authorization: `Bearer ${CRON_SECRET}` } });
+  if (!res.ok) throw new Error(`demo reset answered ${res.status}: ${await res.text()}`);
 }
 
 export async function stopApi(): Promise<void> {
