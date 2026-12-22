@@ -14,7 +14,8 @@
     "check:synthetic": "node tools/src/synthetic-check.ts",
     "seed": "node tools/src/seed.ts",
     "synthea:labels": "node tools/src/synthea-labels.ts",
-    "e2e": "pnpm --filter @wdb/web e2e"
+    "e2e": "pnpm --filter @wdb/web e2e",
+    "vercel-build": "pnpm --filter @wdb/web build && pnpm --filter @wdb/server build:vercel && DATABASE_URL=\"$DATABASE_URL_UNPOOLED\" pnpm --filter @wdb/server migrate"
   },
   "devDependencies": {
     "eslint": "10.13.0",

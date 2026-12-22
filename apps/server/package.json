@@ -10,6 +10,7 @@
     "verify-chain": "node src/verify-chain.ts",
     "admin": "node src/admin-cli.ts",
     "start": "node src/main.ts",
+    "build:vercel": "vite build --ssr src/vercel.ts --outDir dist",
     "export:decrypt": "node src/export-cli.ts"
   },
   "dependencies": {

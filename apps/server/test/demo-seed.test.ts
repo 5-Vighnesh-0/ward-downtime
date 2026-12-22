@@ -1,4 +1,8 @@
 // FR-17, SEC-33: demo seed, nightly reset and scheduled jobs.
+import { execFileSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { fileURLToPath } from 'node:url';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { scanText } from '../../../tools/src/synthetic-check.ts';
 import { buildApp } from '../src/app.ts';
@@ -107,6 +111,60 @@ describe('scheduled jobs (SEC-33)', () => {
       } finally {
         await app.close();
       }
+    }
+  });
+});
+
+describe('Vercel entry (FR-17)', () => {
+  const ENTRY_ENV = {
+    DATABASE_URL: `${OWNER_URL}?application_name=vercel-entry`, // Neon gives the owner role here
+    DATABASE_URL_UNPOOLED: OWNER_URL,
+    WDB_APP_PASSWORD: 'p@ss/%41:word',
+    WDB_DEMO: '1',
+    WDB_WARD_NAME: 'Demo Ward',
+    WDB_ORIGIN: ORIGIN,
+    CRON_SECRET: 'test-secret',
+    LOG_LEVEL: 'silent',
+  };
+
+  it('serves requests as wdb_app, never as the owner, and runs the reset', async () => {
+    for (const [k, v] of Object.entries(ENTRY_ENV)) vi.stubEnv(k, v);
+    const { default: handler, appRoleUrl } = await import('../src/vercel.ts');
+    const server = createServer((req, res) => void handler(req, res));
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      const branding = await fetch(`${base}/api/v1/branding`);
+      expect(branding.status).toBe(200);
+      expect(await branding.json()).toMatchObject({ demo: true, ward: 'Demo Ward' });
+      const { rows } = await owner.query("SELECT DISTINCT usename FROM pg_stat_activity WHERE application_name = 'vercel-entry'");
+      expect(rows).toEqual([{ usename: 'wdb_app' }]);
+
+      const done = await fetch(`${base}/api/v1/cron/reset`, { headers: { authorization: 'Bearer test-secret' } });
+      expect(done.status).toBe(200);
+      expect(await (await fetch(`${base}/api/v1/branding`)).json()).toMatchObject({ hospitalName: 'Demo General Hospital' });
+
+      // The test database trusts everyone, so check here that the password survives the URL.
+      const url = new URL(appRoleUrl('postgres://own:old@db.invalid/x?sslmode=require', ENTRY_ENV.WDB_APP_PASSWORD));
+      expect([url.username, decodeURIComponent(url.password), url.host, url.search]).toEqual(['wdb_app', ENTRY_ENV.WDB_APP_PASSWORD, 'db.invalid', '?sslmode=require']);
+    } finally {
+      vi.unstubAllEnvs();
+      server.closeAllConnections();
+      await new Promise((done) => server.close(done));
+    }
+  });
+
+  it('the build sets the wdb_app password from WDB_APP_PASSWORD', async () => {
+    const cwd = fileURLToPath(new URL('..', import.meta.url));
+    const hash = () => owner.query("SELECT rolpassword FROM pg_authid WHERE rolname = 'wdb_app'").then((r) => r.rows[0].rolpassword as string | null);
+    const before = await hash();
+    try {
+      const out = execFileSync(process.execPath, ['src/migrate.ts'], { cwd, encoding: 'utf8', env: { ...process.env, DATABASE_URL: OWNER_URL, WDB_APP_PASSWORD: ENTRY_ENV.WDB_APP_PASSWORD } });
+      expect(await hash()).toMatch(/^SCRAM-SHA-256/);
+      expect(await hash()).not.toBe(before);
+      expect(out).not.toContain(ENTRY_ENV.WDB_APP_PASSWORD);
+    } finally {
+      await owner.query('ALTER ROLE wdb_app PASSWORD NULL'); // tests log in by trust
     }
   });
 });
