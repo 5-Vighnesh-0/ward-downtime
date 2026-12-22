@@ -23,6 +23,8 @@ describe('demo mode start-up (SEC-33)', () => {
 
 const BLOCKED: [string, string, (id: string) => object][] = [
   ['POST', '/api/v1/admin/devices/00000000-0000-4000-8000-000000000000/revoke', () => ({})],
+  ['PATCH', '/api/v1/admin/staff/S-0002', () => ({ role: 'clerk' })],
+  ['PATCH', '/api/v1/admin/staff/S-0002', () => ({ pin: '135790' })],
   ['PATCH', '/api/v1/admin/staff/S-0002', () => ({ status: 'disabled' })],
   ['PUT', '/api/v1/admin/branding', () => ({ hospitalName: 'X', accent: '#1d4ed8', bays: null })],
   ['POST', '/api/v1/recovery/queue-import', (id) => ({ deviceId: id, events: [] })],
@@ -51,6 +53,19 @@ describe('blocked actions (SEC-33)', () => {
       } finally {
         await app.close();
       }
+    }
+  });
+
+  it('still lets an admin add staff in demo mode', async () => {
+    const app = buildApp(app_.db, { origin: ORIGIN, demo: true, ward: 'Demo Ward' });
+    try {
+      const d = await addDevice(app_.pool);
+      await addStaff(app_.pool, 'S-0001', 'admin');
+      const cookie = await sessionCookie(app_.pool, 'S-0001', d.deviceId);
+      const r = await app.inject({ method: 'POST', url: '/api/v1/admin/staff', headers: { ...CSRF, cookie }, payload: { staffId: 'S-0002', displayName: 'Test S-0002', role: 'nurse', pin: '135790' } });
+      expect(r.statusCode).toBe(201);
+    } finally {
+      await app.close();
     }
   });
 });

@@ -101,9 +101,10 @@ describe('scheduled jobs (SEC-33)', () => {
     const app = buildApp(app_.db, { ...opts, demo: true, onDemoReset });
     try {
       for (const url of JOBS) {
-        for (const headers of [{}, { authorization: 'Bearer wrong' }, { authorization: 'Bearer test-secreT' }]) {
-          const r = await app.inject({ method: 'GET', url, headers });
-          expect([url, r.statusCode, r.json().error.code]).toEqual([url, 401, 'CRON_UNAUTHORIZED']);
+        // Wrong, a prefix, extra characters, and the secret without its scheme: only the exact value passes.
+        for (const authorization of [undefined, '', 'Bearer wrong', 'Bearer test-secreT', 'Bearer ', 'Bearer test-secre', 'Bearer test-secret1', 'Bearer test-secret ', 'Bearer  test-secret', 'test-secret']) {
+          const r = await app.inject({ method: 'GET', url, headers: authorization === undefined ? {} : { authorization } });
+          expect([url, authorization, r.statusCode, r.json().error.code]).toEqual([url, authorization, 401, 'CRON_UNAUTHORIZED']);
         }
       }
       expect(onDemoReset).not.toHaveBeenCalled();
