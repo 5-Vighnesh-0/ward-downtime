@@ -222,10 +222,15 @@ export function buildApp(db: Db, opts: AppOptions): FastifyInstance {
       const fp = fingerprint(publicKey);
       const [row] = await db
         .insert(devices)
-        .values({ deviceId: b.data.deviceId, publicKey, fingerprint: fp, label: b.data.label })
+        .values({ deviceId: b.data.deviceId, publicKey, fingerprint: fp, label: opts.demo ? 'Demo tablet' : b.data.label }) // SEC-33: visitors see each other's labels
         .onConflictDoNothing()
         .returning({ id: devices.deviceId });
-      if (!row) return deny(reply, 409, 'DEVICE_EXISTS', 'Device already enrolled');
+      // The demo has no approver, so a retry of an enrolment cut off before its approval must finish it.
+      const [cutOff] =
+        !row && opts.demo
+          ? await db.select({ id: devices.deviceId }).from(devices).where(and(eq(devices.deviceId, b.data.deviceId), eq(devices.publicKey, publicKey), eq(devices.status, 'pending')))
+          : [];
+      if (!row && !cutOff) return deny(reply, 409, 'DEVICE_EXISTS', 'Device already enrolled');
       await audit(req, { deviceId: b.data.deviceId, action: 'DEVICE_ENROLL', outcome: 'ok' });
       if (opts.demo) {
         await approveDevice(db, b.data.deviceId); // FR-17: no approver in the public demo
@@ -317,7 +322,7 @@ export function buildApp(db: Db, opts: AppOptions): FastifyInstance {
         if (dev.status !== 'active') return deny(reply, 403, 'DEVICE_NOT_ACTIVE', 'Device not active');
         const staffId = DEMO_STAFF[b.data.role];
         const [s] = await db.select({ status: staff.status }).from(staff).where(eq(staff.staffId, staffId));
-        if (s?.status !== 'active') return deny(reply, 503, 'DEMO_NOT_SEEDED', 'Demo data is being reset; try again in a minute');
+        if (s?.status !== 'active') return deny(reply, 503, 'DEMO_NOT_SEEDED', 'The demo data is not loaded yet');
         return startSession(req, reply, dev.deviceId, staffId, b.data.role, 'demo');
       });
     }
@@ -384,7 +389,8 @@ export function buildApp(db: Db, opts: AppOptions): FastifyInstance {
     );
 
     api.get('/api/v1/stream', { onRequest: requireSession() }, async (req, reply) => {
-      streams.handle(req, reply, (req.auth as Auth).deviceId);
+      const a = req.auth as Auth;
+      streams.handle(req, reply, a.deviceId, a.tokenHash);
     });
 
     // --- Admin (SEC-6, SEC-8) ---
@@ -575,6 +581,7 @@ export function buildApp(db: Db, opts: AppOptions): FastifyInstance {
       };
       api.get('/api/v1/cron/reset', { onRequest: cron }, async () => {
         await opts.onDemoReset?.();
+        streams.closeAll(); // they follow the old log; other server copies close theirs on the next poll
         return { ok: true };
       });
       api.get('/api/v1/cron/verify-chain', { onRequest: cron }, async () => app.checkChain());

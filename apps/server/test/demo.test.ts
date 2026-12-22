@@ -1,4 +1,5 @@
 // FR-17, SEC-33: demo mode safeguards.
+import { PassThrough } from 'node:stream';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import { buildApp } from '../src/app.ts';
@@ -14,6 +15,16 @@ afterAll(async () => {
 beforeEach(() => reset(owner));
 
 describe('demo mode start-up (SEC-33)', () => {
+  it('logs a warning, in demo mode only', async () => {
+    for (const demo of [true, false]) {
+      const stream = new PassThrough();
+      const app = buildApp(app_.db, { origin: ORIGIN, demo, ward: 'Demo Ward', log: { level: 'warn', stream } });
+      await app.close();
+      const lines = String(stream.read() ?? '').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { level: number; event?: string });
+      expect(lines.filter((l) => l.event === 'demo_mode').map((l) => l.level)).toEqual(demo ? [40] : []);
+    }
+  });
+
   it('refuses to start unless the ward name starts with "Demo"', () => {
     expect(() => buildApp(app_.db, { origin: ORIGIN, demo: true, ward: 'Ward 7' })).toThrow(/Demo/);
     expect(() => buildApp(app_.db, { origin: ORIGIN, demo: true, ward: null })).toThrow(/Demo/);
@@ -110,7 +121,7 @@ describe('one-tap sign-in and auto-approval (FR-17)', () => {
     }
   });
 
-  it('answers 503 while the demo staff are missing (mid-reset)', async () => {
+  it('answers 503 until the demo data is first loaded', async () => {
     const app = buildApp(app_.db, { origin: ORIGIN, demo: true, ward: 'Demo Ward' });
     try {
       const d = await addDevice(app_.pool);
@@ -127,10 +138,33 @@ describe('one-tap sign-in and auto-approval (FR-17)', () => {
       const app = buildApp(app_.db, { origin: ORIGIN, demo, ward: 'Demo Ward' });
       try {
         const deviceId = crypto.randomUUID();
-        const r = await app.inject({ method: 'POST', url: '/api/v1/devices', headers: CSRF, payload: { deviceId, publicKey: 'A'.repeat(43), label: 'Demo tablet' } });
+        const r = await app.inject({ method: 'POST', url: '/api/v1/devices', headers: CSRF, payload: { deviceId, publicKey: 'A'.repeat(43), label: 'Typed by a visitor' } });
         expect(r.statusCode).toBe(202);
-        const { rows } = await owner.query('SELECT status FROM devices WHERE device_id = $1', [deviceId]);
-        expect(rows[0].status).toBe(demo ? 'active' : 'pending');
+        const { rows } = await owner.query('SELECT status, label FROM devices WHERE device_id = $1', [deviceId]);
+        // Other visitors see labels, so the demo does not keep what was sent.
+        expect(rows).toEqual([demo ? { status: 'active', label: 'Demo tablet' } : { status: 'pending', label: 'Typed by a visitor' }]);
+        const audits = await owner.query("SELECT device_id, outcome, code FROM audit_log WHERE action = 'DEVICE_APPROVE'");
+        expect(audits.rows).toEqual(demo ? [{ device_id: deviceId, outcome: 'ok', code: 'demo' }] : []);
+      } finally {
+        await app.close();
+      }
+    }
+  });
+
+  it('finishes an enrolment that was cut off before its approval, for the same key only', async () => {
+    for (const demo of [true, false]) {
+      const app = buildApp(app_.db, { origin: ORIGIN, demo, ward: 'Demo Ward' });
+      try {
+        const d = await addDevice(app_.pool, 'pending');
+        const enrol = async (publicKey: string) => {
+          const r = await app.inject({ method: 'POST', url: '/api/v1/devices', headers: CSRF, payload: { deviceId: d.deviceId, publicKey, label: 'Demo tablet' } });
+          const { rows } = await owner.query('SELECT status FROM devices WHERE device_id = $1', [d.deviceId]);
+          return [r.statusCode, rows[0].status];
+        };
+        const key = d.publicKeyRaw?.toString('base64url') ?? '';
+        expect(await enrol('A'.repeat(43))).toEqual([409, 'pending']);
+        expect(await enrol(key)).toEqual(demo ? [202, 'active'] : [409, 'pending']);
+        expect(await enrol(key)).toEqual([409, demo ? 'active' : 'pending']);
       } finally {
         await app.close();
       }
@@ -167,7 +201,7 @@ describe('branding flag (FR-17)', () => {
 });
 
 describe('alerts (SEC-20, FR-17)', () => {
-  it('leaves out DEVICE_LAGGING and BACKUP_STALE in demo mode only', async () => {
+  it('leaves out CLOCK_SKEW, DEVICE_LAGGING and BACKUP_STALE in demo mode only', async () => {
     const d = await addDevice(app_.pool);
     await addStaff(app_.pool, 'S-0001', 'admin');
     const cookie = await sessionCookie(app_.pool, 'S-0001', d.deviceId);
@@ -178,7 +212,7 @@ describe('alerts (SEC-20, FR-17)', () => {
       const app = buildApp(app_.db, { origin: ORIGIN, demo, ward: 'Demo Ward' });
       try {
         const alerts = (await app.inject({ method: 'GET', url: '/api/v1/alerts', headers: { cookie } })).json().alerts as { code: string }[];
-        expect(alerts.map((a) => a.code)).toEqual(demo ? ['CLOCK_SKEW'] : ['CLOCK_SKEW', 'DEVICE_LAGGING', 'BACKUP_STALE']);
+        expect(alerts.map((a) => a.code)).toEqual(demo ? [] : ['CLOCK_SKEW', 'DEVICE_LAGGING', 'BACKUP_STALE']);
       } finally {
         await app.close();
       }
