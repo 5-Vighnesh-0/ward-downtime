@@ -394,7 +394,7 @@ export function Overview(p: {
 
 **Files:**
 - Create: `apps/web/public/fonts/AtkinsonHyperlegible-Regular.woff2`, `apps/web/public/fonts/AtkinsonHyperlegible-Bold.woff2`, `apps/web/public/fonts/OFL.txt` (or the licence file the official release ships)
-- Modify: `apps/web/src/styles/tokens.css`, `apps/web/vite.config.ts` (precache), `design.md` (§10 visual system, board screen)
+- Modify: `apps/web/src/styles/tokens.css`, `apps/web/vite.config.ts` (precache), `design.md` (§10 visual system, board screen), `README.md` (demo link), `docs/runbooks/RB-DEMO.md` (step 5)
 
 - [ ] **Step 1: Get the font from the official source only** (the Braille Institute release or the official `googlefonts` repository on GitHub). **Ask the orchestrator (the owner approves downloads) before downloading**, state the URL and file sizes, then download into a new empty folder outside the repo, check the licence file says SIL Open Font License, and copy only the two `.woff2` files (Regular 400, Bold 700) and the licence into `apps/web/public/fonts/`. Record the source URL and version in the commit message. If the official release has no `.woff2`, stop and ask.
 - [ ] **Step 2: `tokens.css`** — before `@theme`:
@@ -408,7 +408,8 @@ export function Overview(p: {
   and `--font-sans: 'Atkinson Hyperlegible', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;`
 - [ ] **Step 3: `vite.config.ts`** — `globPatterns: ['**/*.{js,css,html,svg,woff2}']` so the service worker precaches the fonts (offline).
 - [ ] **Step 4: `design.md`** — §10: board overview row, tile contents, font choice and licence, filters (Empty, Conflict, Pending, Late; Occupied removed). Plain, short.
-- [ ] **Step 5:** `pnpm --filter @wdb/web build` and check `dist/sw.js` lists both font files; `pnpm lint`; `pnpm check:synthetic`. **Commit:** `git add apps/web/public/fonts apps/web/src/styles/tokens.css apps/web/vite.config.ts design.md && git commit -m "feat(web): Atkinson Hyperlegible, self-hosted and precached (FR-16, NFR-A11y)"`
+- [ ] **Step 4b: Follow-ups left from the Vercel demo (FR-17):** in `README.md` add one line under the intro: the recruiter demo is live at https://ward-downtime.vercel.app (synthetic data, resets nightly). In `docs/runbooks/RB-DEMO.md` setup step 5, replace the "Enable access to System Environment Variables" instruction: current Vercel projects expose system variables by default; confirm instead that the production build log shows `wdb_app password set` and `migrations applied` (seen on the first deploy, 2026-12-22). Add both files to this task's commit.
+- [ ] **Step 5:** `pnpm --filter @wdb/web build` and check `dist/sw.js` lists both font files; `pnpm lint`; `pnpm check:synthetic`. **Commit:** `git add apps/web/public/fonts apps/web/src/styles/tokens.css apps/web/vite.config.ts design.md README.md docs/runbooks/RB-DEMO.md && git commit -m "feat(web): Atkinson Hyperlegible, self-hosted and precached; demo link and RB-DEMO fix (FR-16, FR-17, NFR-A11y)"`
 
 ---
 
