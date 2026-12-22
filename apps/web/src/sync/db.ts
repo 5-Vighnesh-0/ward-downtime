@@ -44,6 +44,7 @@ export interface Meta {
   lastPushAt: number; // device clock, display only
   fingerprint?: string; // shown on the enroll screen until the admin approves
   branding?: Branding; // last copy from the ward server (FR-16); not indexed, so no Dexie version change
+  brandingEtag?: string | undefined; // sent as If-None-Match, so an unchanged logo is not downloaded again
 }
 
 export interface Session {

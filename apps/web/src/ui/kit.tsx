@@ -9,6 +9,22 @@ export const useEngine = (engine: SyncEngine): EngineState =>
     () => engine.state,
   );
 
+let firstScreen = true;
+
+/** When a new screen replaces the control that had focus, moves focus to its h1 (WCAG 2.4.3). Not on page load, and never away from a control that has it. */
+export function useFocusHeading(screen: string | null): void {
+  useEffect(() => {
+    if (!screen) return;
+    const loading = firstScreen;
+    firstScreen = false;
+    if (loading || (document.activeElement && document.activeElement !== document.body)) return;
+    const h1 = document.querySelector('h1');
+    if (!h1) return;
+    h1.tabIndex = -1;
+    h1.focus();
+  }, [screen]);
+}
+
 const variants = {
   primary: 'bg-accent text-white border-accent',
   secondary: 'bg-surface text-text border-border',

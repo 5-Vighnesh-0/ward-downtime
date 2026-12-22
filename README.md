@@ -2,6 +2,8 @@
 
 An offline-first bed board for hospital wards. When the EHR or network goes down, tablets keep working, record changes independently, and merge safely afterward. Conflicts (two patients in one bed) are never silently overwritten; a charge nurse resolves them.
 
+A hosted demo with synthetic data and nothing to install is being set up on Vercel; the link will be added here once it is live.
+
 > **Synthetic data only.** This is a portfolio project. It handles no real patient information and makes no HIPAA or medical-device compliance claim.
 
 ## Screenshots

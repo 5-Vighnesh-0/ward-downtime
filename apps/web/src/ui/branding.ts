@@ -9,13 +9,16 @@ export async function loadBranding(db: WdbDb): Promise<Branding> {
   return (await db.meta.get('device'))?.branding ?? NO_BRANDING;
 }
 
-/** Fetches and stores the branding; with the server unreachable it returns the stored copy. */
+/** Fetches and stores the branding; with nothing changed (304) or the server unreachable it returns the stored copy. */
 export async function refreshBranding(db: WdbDb, net: Net): Promise<Branding> {
   try {
-    const b = (await (await request(net, 'GET', '/api/v1/branding')).json()) as Branding;
-    await db.meta.update('device', { branding: b });
+    const etag = (await db.meta.get('device'))?.brandingEtag;
+    const res = await request(net, 'GET', '/api/v1/branding', undefined, etag ? { 'if-none-match': etag } : {});
+    const b = (await res.json()) as Branding;
+    await db.meta.update('device', { branding: b, brandingEtag: res.headers.get('etag') ?? undefined });
     return b;
   } catch {
+    // request() also throws on a 304
     return loadBranding(db);
   }
 }

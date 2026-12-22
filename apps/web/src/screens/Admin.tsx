@@ -6,9 +6,9 @@ import { ApiError, request, type Net } from '../sync/device.ts';
 import type { SyncEngine } from '../sync/engine.ts';
 import { Banner, Button, Field, useEngine } from '../ui/kit.tsx';
 import { colourFromFile } from '../ui/logoColor.ts';
-import { AuditExport } from './Recovery.tsx';
+import { AuditExport, refusal } from './Recovery.tsx';
 
-const errText = (e: unknown) => (e instanceof ApiError ? `The ward server refused this (${e.code}).` : copy.needsServer);
+const errText = (e: unknown) => (e instanceof ApiError ? refusal(e, `The ward server refused this (${e.code}).`) : copy.needsServer);
 
 /** Loads JSON from the ward server; `reload` runs it again. */
 function useOnline<T>(net: Net, path: string): { data: T | null; error: string | null; reload: () => void } {
@@ -192,7 +192,7 @@ function StaffList({ net }: { net: Net }) {
 }
 
 /** WARD_CONFIGURED event: goes through the outbox like any change, so it also works offline. */
-function WardBeds({ engine }: { engine: SyncEngine }) {
+function WardBeds({ engine, demo }: { engine: SyncEngine; demo: boolean }) {
   const s = useEngine(engine);
   const [count, setCount] = useState(String(Object.keys(s.view.beds).length || 12));
   const [lock, setLock] = useState(String(s.view.idleLockMinutes ?? 5));
@@ -204,6 +204,7 @@ function WardBeds({ engine }: { engine: SyncEngine }) {
       className="flex flex-col gap-3"
       onSubmit={async (e) => {
         e.preventDefault();
+        if (demo) return setMsg(copy.demoBlocked); // SEC-33: the server would refuse it, and it would stay unsent on the tablet
         const beds = Array.from({ length: n }, (_, i) => ({ bedId: `B${String(i + 1).padStart(2, '0')}`, label: `Bed ${i + 1}` }));
         try {
           await engine.record('WARD_CONFIGURED', { beds, idleLockMinutes: m });
@@ -391,7 +392,7 @@ function HospitalSettings({ engine, net, onSaved }: { engine: SyncEngine; net: N
   );
 }
 
-export function AdminScreen({ engine, net, onBranding }: { engine: SyncEngine; net: Net; onBranding: (b: Branding) => void }) {
+export function AdminScreen({ engine, net, demo, onBranding }: { engine: SyncEngine; net: Net; demo: boolean; onBranding: (b: Branding) => void }) {
   return (
     <main className="flex flex-col gap-4 p-4">
       <h1 className="text-2xl font-semibold">Admin</h1>
@@ -408,7 +409,7 @@ export function AdminScreen({ engine, net, onBranding }: { engine: SyncEngine; n
         <StaffList net={net} />
       </Section>
       <Section title="Ward beds">
-        <WardBeds engine={engine} />
+        <WardBeds engine={engine} demo={demo} />
       </Section>
     </main>
   );

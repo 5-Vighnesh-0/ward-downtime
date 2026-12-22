@@ -45,7 +45,7 @@ Buyer/champion (hypothesis): nursing informatics lead or hospital IT/emergency-p
 - Not an EHR, not a clinical decision tool, no orders, meds or results
 - No direct EHR write-back in v1 (export only)
 - No real patient data; no claim of HIPAA compliance or medical-device status
-- No multi-hospital or cloud-hosted mode
+- No multi-hospital mode. One hosted demo copy with synthetic data only is allowed (FR-17); real wards always run on a ward-local machine
 
 ## 5. Functional requirements
 
@@ -67,6 +67,7 @@ Buyer/champion (hypothesis): nursing informatics lead or hospital IT/emergency-p
 | FR-14 | Audit log view and export | Should |
 | FR-15 | Tasks and handoff notes (v2) | Later |
 | FR-16 | Hospital branding. An admin sets the hospital name, uploads the hospital's logo (PNG or JPEG) and confirms the accent colour, which the board picks from the logo and keeps readable (4.5:1 on white). An admin can group beds into bays for the ward map. Branding and bays are display only: they never enter the event log. Works with no internet. | Should |
+| FR-17 | Hosted recruiter demo. A public copy of the whole app (tablet app, ward server, database) on a hosted platform, with nothing to install: one-tap sign-in as nurse, charge nurse or admin, a Go offline switch to show offline work and sync, synthetic data only, and a reset every night. It runs alongside the ward-local install and never replaces it. | Should |
 
 ## 6. Non-functional requirements
 

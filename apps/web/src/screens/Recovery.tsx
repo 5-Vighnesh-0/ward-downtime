@@ -6,6 +6,9 @@ import { ApiError, request, type Net } from '../sync/device.ts';
 import type { SyncEngine } from '../sync/engine.ts';
 import { Banner, Button, Field, useEngine } from '../ui/kit.tsx';
 
+/** SEC-33: actions blocked in the demo say so plainly; any other refusal shows `text`. */
+export const refusal = (e: ApiError, text: string) => (e.code === 'DEMO_BLOCKED' ? copy.demoBlocked : text);
+
 const filenameOf = (res: Response, fallback: string) => /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? fallback;
 
 /** POST that returns a file; saves it and returns its name. */
@@ -103,7 +106,7 @@ function ImportForm({ net }: { net: Net }) {
           setMsg({ tone: 'info', text: `Imported. ${Object.entries(counts).map(([k, n]) => `${k}: ${n}`).join(', ') || 'Nothing in the file.'}` });
           setPass('');
         } catch (err) {
-          setMsg({ tone: 'error', text: err instanceof ApiError ? `The ward server refused this (${err.code}).` : err instanceof Error ? err.message : String(err) });
+          setMsg({ tone: 'error', text: err instanceof ApiError ? refusal(err, `The ward server refused this (${err.code}).`) : err instanceof Error ? err.message : String(err) });
         }
       }}
     >
@@ -145,7 +148,7 @@ function ReplayPanel({ engine, behind, recovering }: { engine: SyncEngine; behin
             try {
               setMsg({ tone: 'info', text: `Replayed ${await engine.replayToServer()} log entries. Check any other tablet that was ahead, then finish recovery.` });
             } catch (e) {
-              setMsg({ tone: 'error', text: e instanceof ApiError ? `The ward server refused the replay (${e.code}). Tell IT; do not try another tablet yet.` : copy.needsServer });
+              setMsg({ tone: 'error', text: e instanceof ApiError ? refusal(e, `The ward server refused the replay (${e.code}). Tell IT; do not try another tablet yet.`) : copy.needsServer });
             }
           }}
         >
@@ -160,7 +163,7 @@ function ReplayPanel({ engine, behind, recovering }: { engine: SyncEngine; behin
               await engine.finishRecovery();
               setMsg({ tone: 'info', text: 'Recovery finished. Tablets now send their saved changes.' });
             } catch (e) {
-              setMsg({ tone: 'error', text: e instanceof ApiError ? `The ward server refused (${e.code}).` : copy.needsServer });
+              setMsg({ tone: 'error', text: e instanceof ApiError ? refusal(e, `The ward server refused (${e.code}).`) : copy.needsServer });
             }
           }}
         >

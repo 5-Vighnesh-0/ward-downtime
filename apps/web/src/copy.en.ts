@@ -24,7 +24,7 @@ export const copy = {
   idleWarning: 'Locking in 30 seconds because no one has used this tablet.',
   conflictTitle: (n: number) => `Conflict: ${n} patients`,
   conflictHelp: 'A charge nurse must choose who stays in this bed.',
-  failed: (code: string) => `Failed: ward server would not accept this change (code ${code}). Tell IT. The change is kept in Save to file.`,
+  failed: (code: string): string => copy.reasons[code] ? `Failed: ${copy.reasons[code]}` : `Failed: ward server would not accept this change (code ${code}). Tell IT. The change is kept in Save to file.`,
   blocked: 'Not shown on the board: the bed was taken before this was sent. It will appear as a conflict once sent.',
   notApplied: (reason: string) => `Not applied (${reason}).`,
   notKept: 'Not kept: a charge nurse chose another patient for this bed.',
@@ -42,6 +42,21 @@ export const copy = {
   serverBehind: 'Recovery mode: the ward server has fewer changes than this tablet (it was restored from a backup). New changes stay on this tablet until an admin replays the log in Recovery.',
   noConflicts: 'No conflicts. When two patients are placed in the same bed, they appear here for you to choose.',
   noUnplaced: 'Everyone has a bed. Patients not kept after a conflict appear here.',
+  // FR-17 hosted demo
+  demoLine: 'Demo · synthetic data · resets every night',
+  demoIdleWarning: 'Signing out in 30 seconds because no one has used this tablet.',
+  goOffline: 'Go offline',
+  goOnline: 'Go back online',
+  tryDemo: 'Try the demo',
+  tryAs: { nurse: 'Try as nurse', charge: 'Try as charge nurse', admin: 'Try as admin' },
+  starting: 'Starting…',
+  tryAgain: 'Try again',
+  demoFailedTitle: 'The demo did not start',
+  demoSignInFailed: 'Could not start the demo. Try again in a minute.',
+  demoBusy: (min: number) => `Too many demo sign-ins from your network. Try again in ${min} min.`,
+  demoOffline: 'You are offline. Go back online to start.',
+  demoUnknownTablet: 'The demo does not recognise this tablet. Reload the page. If that does not help, check the date and time.',
+  demoBlocked: 'Not available in the demo',
   // §10.6: plain reasons for outcomes the author needs to act on; other codes show as-is.
   reasons: {
     BED_KNOWN_OCCUPIED: 'The bed already had a patient when this was made.',
@@ -49,5 +64,7 @@ export const copy = {
     ALREADY_RESOLVED: 'Someone else resolved this conflict first.',
     PATIENT_NOT_PLACED: 'Resolve the conflict first.',
     NOT_PLACED: 'The patient was not in a bed, so nothing changed.',
+    DEMO_BLOCKED: 'Not available in the demo.',
+    DEMO_FULL: 'The demo is full until tonight’s reset.',
   } as Record<string, string>,
 };

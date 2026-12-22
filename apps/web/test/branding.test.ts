@@ -31,4 +31,19 @@ describe('branding on the tablet', () => {
     };
     expect((await refreshBranding(t.db, t.net)).hospitalName).toBe('Demo General Hospital');
   });
+
+  it('sends the stored ETag, keeps the copy on 304 and replaces both on 200', async () => {
+    ward = await startWard();
+    t = await tablet(ward, 'nurse');
+    const sent: (string | null)[] = [];
+    let reply = () => new Response(JSON.stringify({ ...NO_BRANDING, hospitalName: 'Demo One' }), { status: 200, headers: { etag: '"one"' } });
+    t.net.fetch = async (_, init) => (sent.push(new Headers(init?.headers).get('if-none-match')), reply());
+    await refreshBranding(t.db, t.net);
+    reply = () => new Response(null, { status: 304 });
+    expect((await refreshBranding(t.db, t.net)).hospitalName).toBe('Demo One');
+    reply = () => new Response(JSON.stringify({ ...NO_BRANDING, hospitalName: 'Demo Two' }), { status: 200, headers: { etag: '"two"' } });
+    expect((await refreshBranding(t.db, t.net)).hospitalName).toBe('Demo Two');
+    await refreshBranding(t.db, t.net);
+    expect(sent).toEqual([null, '"one"', '"one"', '"two"']);
+  });
 });

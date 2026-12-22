@@ -130,6 +130,8 @@ If IT already pushes the certificate by MDM (RB-TLS), the nurse opens the HTTPS 
 
 ### 3.3 Hosting
 
+Superseded 2026-12-22: the demo runs on Vercel with Neon Postgres. See `2026-12-22-vercel-recruiter-demo-design.md`. The notes below are kept for history.
+
 - A `compose.demo.yaml` override: Caddy uses its default public ACME issuer instead of step-ca; backups and the restore service are left out.
 - You pick the provider, create the account and pay for it; Claude cannot sign up or pay. The runbook `docs/runbooks/RB-DEMO.md` gives the steps for the provider you choose. Cost NOT VERIFIED until a provider is picked.
 - The README gets the demo link at the top.

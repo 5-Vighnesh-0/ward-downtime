@@ -4,20 +4,21 @@ import { ALLOWED_ROLES, type Branding } from '@wdb/shared';
 import { registerSW } from 'virtual:pwa-register';
 import { copy } from './copy.en.ts';
 import { AdminScreen, AuditScreen } from './screens/Admin.tsx';
-import { EnrollScreen, LockScreen, SignInScreen } from './screens/Access.tsx';
+import { DemoSetupScreen, EnrollScreen, LockScreen, SignInScreen, StartingScreen } from './screens/Access.tsx';
 import { BoardScreen } from './screens/Board.tsx';
 import { ConflictsScreen, UnplacedScreen } from './screens/Conflicts.tsx';
 import { RecoveryScreen } from './screens/Recovery.tsx';
 import { MyChangesScreen } from './screens/MyChanges.tsx';
 import { openDb } from './sync/db.ts';
-import { browserNet, request } from './sync/device.ts';
+import { browserNet, findDemo, offlineSwitch, request } from './sync/device.ts';
 import { SyncEngine } from './sync/engine.ts';
 import { applyAccent, loadBranding, NO_BRANDING, refreshBranding } from './ui/branding.ts';
 import { sortNotices, type NoticeKey } from './ui/notices.ts';
-import { Button, LiveRegion, NoticeLine, useEngine } from './ui/kit.tsx';
+import { Button, LiveRegion, NoticeLine, useEngine, useFocusHeading } from './ui/kit.tsx';
 
 const db = openDb();
-const net = browserNet();
+const demoSwitch = offlineSwitch(browserNet()); // FR-17: only the demo ever switches it
+const net = demoSwitch.net;
 const WARN_MS = 30_000;
 const STALE_PUSH_MS = 10 * 60_000;
 
@@ -49,25 +50,68 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean
 
 export function App() {
   const [engine, setEngine] = useState<SyncEngine | null>(null);
-  const [phase, setPhase] = useState<'loading' | 'enroll' | 'ready'>('loading');
+  const [phase, setPhase] = useState<'loading' | 'checking' | 'enroll' | 'demo' | 'ready'>('loading');
+  const [branding, setBranding] = useState<Branding>(NO_BRANDING);
+  const [offline, setOffline] = useState(false);
+  const showBranding = (b: Branding) => (setBranding(b), applyAccent(b.accent));
+  const approved = useRef(false);
   const start = async () => {
+    approved.current = true;
     setEngine(await openEngine());
     setPhase('ready');
   };
   useEffect(() => {
-    void db.meta.get('device').then((m) => (m?.tempPrefix ? start() : setPhase('enroll')));
+    void (async () => {
+      if ((await db.meta.get('device'))?.tempPrefix) {
+        showBranding(await loadBranding(db)); // FR-16: the stored copy at once; Ready fetches the ward server's
+        return start();
+      }
+      // Not set up yet: only the server knows whether this is the demo, which skips the ward's set-up (FR-17).
+      setPhase('checking');
+      const showWard = () => setPhase((p) => (p === 'checking' ? 'enroll' : p));
+      const b = await findDemo(() => refreshBranding(db, net), showWard, () => approved.current);
+      if (!b) return;
+      showBranding(b);
+      setPhase((p) => (p === 'ready' ? p : 'demo'));
+    })();
   }, []);
+  const toggleOffline = () => {
+    const next = !demoSwitch.offline();
+    demoSwitch.set(next);
+    setOffline(next);
+    if (!next) {
+      engine?.retryStream();
+      void engine?.push();
+    }
+    void engine?.pull(); // also shows the new state at once
+  };
   return (
-    <ErrorBoundary>
-      {phase === 'enroll' && <EnrollScreen db={db} net={net} onApproved={() => void start()} />}
-      {phase === 'ready' && engine && <Ready engine={engine} />}
-    </ErrorBoundary>
+    <>
+      {branding.demo && (
+        <section aria-label="Demo" className="sticky top-0 z-40 flex min-h-14 items-center justify-between gap-3 border-b border-border bg-surface-raised px-2 py-0.5 sm:px-4">
+          <p role="note" className="text-xs leading-tight sm:text-sm">{copy.demoLine}</p>
+          <span className="shrink-0">
+            <Button onClick={toggleOffline}>{offline ? copy.goOnline : copy.goOffline}</Button>
+          </span>
+        </section>
+      )}
+      <ErrorBoundary>
+        {phase === 'checking' && <StartingScreen />}
+        {phase === 'enroll' && <EnrollScreen db={db} net={net} onApproved={() => void start()} />}
+        {phase === 'demo' && <DemoSetupScreen db={db} net={net} branding={branding} onReady={() => void start()} />}
+        {phase === 'ready' && engine && <Ready engine={engine} branding={branding} showBranding={showBranding} />}
+      </ErrorBoundary>
+    </>
   );
 }
 
 type Tab = 'board' | 'conflicts' | 'unplaced' | 'changes' | 'recovery' | 'audit' | 'admin';
 
-function Ready({ engine }: { engine: SyncEngine }) {
+// FR-17: the demo line sits above the sticky header, so the header, rail, bed panel and focus margin move down by its height.
+const DEMO_OFFSETS = '[&_*]:scroll-mt-32! [&_dialog:not(:modal)]:max-h-[calc(100vh-7rem)] min-[900px]:[&_dialog:not(:modal)]:top-28 min-[900px]:[&_dialog:not(:modal)]:h-[calc(100vh-7rem)]';
+
+function Ready({ engine, branding, showBranding }: { engine: SyncEngine; branding: Branding; showBranding: (b: Branding) => void }) {
+  const demo = branding.demo === true;
   const s = useEngine(engine);
   const session = engine.session;
   const [tab, setTab] = useState<Tab>('board');
@@ -78,12 +122,10 @@ function Ready({ engine }: { engine: SyncEngine }) {
   const [update, setUpdate] = useState<(() => Promise<void>) | null>(null);
   const [announce, setAnnounce] = useState('');
   const [alerts, setAlerts] = useState<{ code: string; detail: string }[]>([]);
-  const [branding, setBranding] = useState<Branding>(NO_BRANDING);
   const [more, setMore] = useState(false);
   const [menu, setMenu] = useState(false);
   const [bedOpen, setBedOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
-  const showBranding = (b: Branding) => (setBranding(b), applyAccent(b.accent));
   const watchesAlerts = session?.role === 'charge' || session?.role === 'admin';
 
   // SEC-20: charge and admin tablets show server alerts; checked every minute while online.
@@ -98,9 +140,7 @@ function Ready({ engine }: { engine: SyncEngine }) {
     const t = setInterval(check, 60_000);
     return () => clearInterval(t);
   }, [watchesAlerts, s.online, locked]);
-  // FR-16: the stored copy at once, then the ward server's whenever the tablet is online.
-  useEffect(() => void loadBranding(db).then(showBranding), []);
-  // Also every minute while online and when the app comes back to the front, so a tablet that stays online sees admin changes.
+  // FR-16: the ward server's branding when the tablet comes online, every minute while online and when the app comes back to the front, so a tablet that stays online sees admin changes.
   useEffect(() => {
     if (!s.online) return;
     const refresh = () => void refreshBranding(db, net).then(showBranding);
@@ -177,9 +217,22 @@ function Ready({ engine }: { engine: SyncEngine }) {
     };
   }, [session, locked, lockMs]);
 
+  // FR-17: demo staff have no PIN to unlock with, so the demo signs out instead of locking. Unsent changes stay on the tablet.
+  useEffect(() => {
+    if (demo && locked) void engine.signOut().finally(() => setLocked(false));
+  }, [demo, locked, engine]);
+
+  // The next person to sign in starts on the board, not on a screen their role may not have.
+  useEffect(() => {
+    if (!session) setTab('board');
+  }, [session]);
+  useFocusHeading(session && !locked ? 'board' : null); // the screens in Access.tsx do this themselves
+
   if (s.alert === 'DEVICE_REVOKED') return <main className="p-6 text-xl font-semibold">{copy.revoked}</main>;
+  // Wait for the sign-out: its reply clears the session cookie, which must not hit the next sign-in's cookie.
+  if (demo && locked) return <StartingScreen />;
   if (!session || s.alert === 'SIGNED_OUT')
-    return <SignInScreen db={db} net={net} message={s.alert === 'SIGNED_OUT' ? copy.signedOut : undefined} onSignedIn={() => void engine.resume()} />;
+    return <SignInScreen db={db} net={net} demo={demo} message={s.alert === 'SIGNED_OUT' ? copy.signedOut : undefined} onSignedIn={() => void engine.resume()} />;
   if (locked)
     return (
       <LockScreen
@@ -220,7 +273,7 @@ function Ready({ engine }: { engine: SyncEngine }) {
 
   const notices: { id: string; key: NoticeKey; tone: 'info' | 'warn' | 'error'; content: ReactNode }[] = [];
   if (warn)
-    notices.push({ id: 'idle', key: 'idle', tone: 'warn', content: (<><span role="alert">{copy.idleWarning}</span><Button variant="primary" onClick={() => setWarn(false)}>Stay signed in</Button></>) });
+    notices.push({ id: 'idle', key: 'idle', tone: 'warn', content: (<><span role="alert">{demo ? copy.demoIdleWarning : copy.idleWarning}</span><Button variant="primary" onClick={() => setWarn(false)}>Stay signed in</Button></>) });
   if (s.alert === 'CHAIN_FORK') notices.push({ id: 'chainFork', key: 'chainFork', tone: 'error', content: copy.chainFork });
   if (s.alert === 'STORAGE_LOST') notices.push({ id: 'storageLost', key: 'storageLost', tone: 'error', content: copy.storageLost });
   if (s.online)
@@ -232,14 +285,14 @@ function Ready({ engine }: { engine: SyncEngine }) {
   if ((stale || s.unsynced >= 20) && tab !== 'changes')
     notices.push({ id: 'unsynced', key: 'unsynced', tone: 'warn', content: (<>{copy.unsyncedWarning(s.unsynced, Math.max(staleMin, 0))}<Button onClick={() => setTab('changes')}>Save to file</Button></>) });
   if (s.clockOffsetMs !== null && Math.abs(s.clockOffsetMs) > 120_000) notices.push({ id: 'clockSkew', key: 'clockSkew', tone: 'warn', content: copy.clockSkew(s.clockOffsetMs) });
-  if (!persisted) notices.push({ id: 'persist', key: 'persist', tone: 'warn', content: copy.persist });
+  if (!persisted && !demo) notices.push({ id: 'persist', key: 'persist', tone: 'warn', content: copy.persist });
   if (update)
     notices.push({ id: 'update', key: 'update', tone: 'info', content: (<>{copy.updateReady}<Button variant="primary" disabled={sending} onClick={update}>Install update</Button></>) });
 
   const status = `${s.online ? 'Online' : 'Offline'} · ${s.unsynced === 0 ? 'all sent' : `${s.unsynced} not sent`}`;
   return (
     <>
-      <header className="sticky top-0 z-30 flex min-h-14 items-center gap-3 border-b border-border bg-surface px-4 py-1">
+      <header className={`sticky ${demo ? 'top-14' : 'top-0'} z-30 flex min-h-14 items-center gap-3 border-b border-border bg-surface px-4 py-1`}>
         {branding.logo && <img src={branding.logo} alt="" className="h-9 w-auto" />}
         <span className="font-semibold">{branding.hospitalName ?? 'Ward board'}</span>
         {branding.ward && <span className="hidden text-text-muted sm:inline">{branding.ward}</span>}
@@ -257,14 +310,14 @@ function Ready({ engine }: { engine: SyncEngine }) {
           </Button>
           {menu && (
             <div className="absolute top-full right-0 z-20 mt-1 flex w-44 flex-col gap-2 rounded-xl border border-border bg-surface p-2 shadow-lg">
-              <Button wide onClick={() => (setMenu(false), setLocked(true))}>Lock</Button>
-              <Button wide onClick={() => (setMenu(false), engine.signOut())}>Sign out</Button>
+              {!demo && <Button wide onClick={() => (setMenu(false), setLocked(true))}>Lock</Button>}
+              <Button wide onClick={() => (setMenu(false), demo ? setLocked(true) : engine.signOut())}>Sign out</Button>
             </div>
           )}
         </div>
       </header>
-      <div className="min-[900px]:flex">
-        <nav aria-label="Screens" className="flex gap-1 overflow-x-auto border-b border-border bg-surface p-2 min-[900px]:sticky min-[900px]:top-14 min-[900px]:h-[calc(100vh-3.5rem)] min-[900px]:w-44 min-[900px]:shrink-0 min-[900px]:flex-col min-[900px]:overflow-visible min-[900px]:border-r min-[900px]:border-b-0">
+      <div className={`min-[900px]:flex ${demo ? DEMO_OFFSETS : ''}`}>
+        <nav aria-label="Screens" className={`${demo ? 'min-[900px]:top-28 min-[900px]:h-[calc(100vh-7rem)]' : 'min-[900px]:top-14 min-[900px]:h-[calc(100vh-3.5rem)]'} flex gap-1 overflow-x-auto border-b border-border bg-surface p-2 min-[900px]:sticky min-[900px]:w-44 min-[900px]:shrink-0 min-[900px]:flex-col min-[900px]:overflow-visible min-[900px]:border-r min-[900px]:border-b-0`}>
           {main.map(railButton)}
           {extra.length > 0 && (
             <Button expanded={showMore} disabled={extra.some(([id]) => id === tab)} onClick={() => setMore(!showMore)}>
@@ -281,7 +334,7 @@ function Ready({ engine }: { engine: SyncEngine }) {
           {tab === 'changes' && <MyChangesScreen engine={engine} isAdmin={session.role === 'admin'} />}
           {tab === 'recovery' && <RecoveryScreen engine={engine} net={net} isAdmin={session.role === 'admin'} recovering={alerts.some((a) => a.code === 'RECOVERING')} />}
           {tab === 'audit' && <AuditScreen net={net} />}
-          {tab === 'admin' && <AdminScreen engine={engine} net={net} onBranding={() => void refreshBranding(db, net).then(showBranding)} />}
+          {tab === 'admin' && <AdminScreen engine={engine} net={net} demo={demo} onBranding={() => void refreshBranding(db, net).then(showBranding)} />}
         </div>
       </div>
       <LiveRegion message={announce} />

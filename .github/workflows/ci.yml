@@ -39,6 +39,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm check:synthetic
+      - run: pnpm --filter @wdb/server build:vercel # FR-17: the demo's server bundle; otherwise a break first shows on Vercel
 
   # E2E-02/03/04/07/08, A11Y-03, PERF-01/05/06 on Chromium, Firefox and WebKit (design.md §12.3). PERF-03 (100k) runs by hand.
   e2e:

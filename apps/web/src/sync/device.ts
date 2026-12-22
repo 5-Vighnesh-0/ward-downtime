@@ -1,5 +1,5 @@
 // Device enrollment and staff sign-in against the ward server (design.md §9.2, §9.4.1).
-import type { Role } from '@wdb/shared';
+import type { Branding, Role } from '@wdb/shared';
 import { deviceSigHeader, newDeviceKey, rawPublicKey } from './crypto.ts';
 import { GENESIS_HASH, type Meta, type WdbDb } from './db.ts';
 
@@ -11,6 +11,30 @@ export interface Net {
 }
 
 export const browserNet = (): Net => ({ baseUrl: '', fetch: (input, init) => fetch(input, init), now: () => Date.now() });
+
+/** FR-17 demo "Go offline": every request fails, and those already open (the live stream) end, until switched back. */
+export function offlineSwitch(inner: Net): { net: Net; set: (offline: boolean) => void; offline: () => boolean } {
+  let cut = new AbortController();
+  const fetchIt: typeof fetch = async (input, init) => {
+    cut.signal.throwIfAborted();
+    // Not AbortSignal.any: WebKit can garbage-collect its signal, and the live stream then never ends.
+    const both = new AbortController();
+    for (const s of [cut.signal, init?.signal]) {
+      if (s?.aborted) both.abort(s.reason);
+      // `signal` drops both listeners once either fires; callers' signals always do, so none pile up on `cut`.
+      s?.addEventListener('abort', () => both.abort(s.reason), { once: true, signal: both.signal });
+    }
+    return inner.fetch(input, { ...init, signal: both.signal });
+  };
+  return {
+    net: { ...inner, fetch: fetchIt },
+    set: (offline) => {
+      if (offline) cut.abort(new TypeError('offline (demo switch)'));
+      else if (cut.signal.aborted) cut = new AbortController();
+    },
+    offline: () => cut.signal.aborted,
+  };
+}
 
 export class ApiError extends Error {
   readonly status: number;
@@ -92,11 +116,54 @@ export async function enrollmentStatus(db: WdbDb, net: Net): Promise<'pending' |
   return s.status;
 }
 
+/**
+ * FR-17 first start: asks for the branding until the server says this is the demo, or until `done` (a ward tablet was approved).
+ * `onWard` shows the ward's set-up meanwhile: after the first other answer, or after `waitMs` without one.
+ */
+export async function findDemo(ask: () => Promise<Branding>, onWard: () => void, done: () => boolean, waitMs = 5000): Promise<Branding | null> {
+  const slow = setTimeout(onWard, waitMs);
+  for (;;) {
+    const branding = await ask();
+    clearTimeout(slow);
+    if (branding.demo) return branding;
+    onWard();
+    if (done()) return null;
+    await new Promise((r) => setTimeout(r, waitMs));
+  }
+}
+
+// Demo tablets enrolled during this page load. If the server refuses one of these, enrolling again would only loop.
+const enrolledNow = new WeakSet<WdbDb>();
+
+/** FR-17 demo: enrolls without asking anyone (the demo server approves at once). Safe to call again after a failure. */
+export async function enrollDemo(db: WdbDb, net: Net, branding: Branding): Promise<void> {
+  if (!(await db.meta.get('device'))?.fingerprint) {
+    await enroll(db, net, 'Demo tablet').catch((e: unknown) => {
+      if (!(e instanceof ApiError && e.code === 'DEVICE_EXISTS')) throw e; // enrolled, but the reply was lost
+    });
+    enrolledNow.add(db);
+  }
+  await db.meta.update('device', { branding }); // a reload before the first sign-in must still know this is the demo
+  if ((await enrollmentStatus(db, net)) !== 'active') throw new ApiError(403, 'DEVICE_NOT_ACTIVE');
+}
+
+/** FR-17 demo only: the nightly reset deletes tablets on the server. Deletes this tablet's data so it can enroll again; true when it did. */
+export async function forgetDemoTablet(db: WdbDb, e: unknown): Promise<boolean> {
+  if (enrolledNow.has(db) || !(e instanceof ApiError && e.code === 'DEVICE_SIG_INVALID')) return false;
+  await db.delete();
+  return true;
+}
+
 /** Online PIN sign-in, device-signed. The session cookie is HttpOnly; only who is signed in is stored here. */
-export async function signIn(db: WdbDb, net: Net, staffId: string, pin: string): Promise<{ staffId: string; role: Role; expiresAt: string }> {
+export const signIn = (db: WdbDb, net: Net, staffId: string, pin: string) => openSession(db, net, '/api/v1/sessions', { staffId, pin });
+
+/** FR-17 demo: one tap signs in as that role's demo staff member, without a PIN. */
+export const demoSignIn = (db: WdbDb, net: Net, role: 'nurse' | 'charge' | 'admin') => openSession(db, net, '/api/v1/demo/signin', { role });
+
+async function openSession(db: WdbDb, net: Net, path: string, body: unknown): Promise<{ staffId: string; role: Role; expiresAt: string }> {
   const { meta, pair } = await deviceKey(db);
-  const sig = await deviceSigHeader(meta.deviceId, pair.privateKey, 'POST', '/api/v1/sessions', net.now());
-  const res = await request(net, 'POST', '/api/v1/sessions', { staffId, pin }, { 'x-wdb-device-sig': sig });
+  const sig = await deviceSigHeader(meta.deviceId, pair.privateKey, 'POST', path, net.now());
+  const res = await request(net, 'POST', path, body, { 'x-wdb-device-sig': sig });
   const s = (await res.json()) as { staffId: string; role: Role; expiresAt: string };
   await db.session.put({ id: 'current', staffId: s.staffId, role: s.role, expiresAt: s.expiresAt });
   return s;

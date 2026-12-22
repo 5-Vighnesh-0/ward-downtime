@@ -1,6 +1,6 @@
 // The device must produce the exact bytes the server checks: signatures (SEC-9) and chain hashes (SEC-10).
 import { createDecipheriv, pbkdf2Sync } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import fc from 'fast-check';
 import { entryHash as serverEntryHash, GENESIS_HASH } from '@wdb/server/src/chain.ts';
 import { publicKeyFromRaw, verifySignature } from '@wdb/server/src/signature.ts';
@@ -109,5 +109,23 @@ describe('.wdbx container (SEC-15)', () => {
 
   it('refuses a short passphrase', async () => {
     await expect(sealWdbx({}, 'short')).rejects.toThrow(/12 characters/);
+  });
+});
+
+describe('newDeviceKey', () => {
+  afterEach(() => vi.restoreAllMocks());
+  const failure = () => new DOMException('The operation failed', 'OperationError');
+
+  it('tries again when the browser fails to make a key (WebKit does, about 1 time in 100)', async () => {
+    const make = vi.spyOn(crypto.subtle, 'generateKey').mockRejectedValueOnce(failure()).mockRejectedValueOnce(failure());
+    expect((await newDeviceKey()).privateKey.extractable).toBe(false);
+    expect(make).toHaveBeenCalledTimes(3);
+  });
+
+  it('gives up after 3 tries with the last error', async () => {
+    const last = failure();
+    const make = vi.spyOn(crypto.subtle, 'generateKey').mockRejectedValueOnce(failure()).mockRejectedValueOnce(failure()).mockRejectedValue(last);
+    await expect(newDeviceKey()).rejects.toBe(last);
+    expect(make).toHaveBeenCalledTimes(3);
   });
 });
