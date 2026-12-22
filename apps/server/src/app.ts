@@ -1,5 +1,5 @@
 // HTTP API, design.md §5.2. Errors always use {"error": {"code", "message", "details?"}}.
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
@@ -564,6 +564,20 @@ export function buildApp(db: Db, opts: AppOptions): FastifyInstance {
       alerts: [...((await isRecovering()) ? [{ code: 'RECOVERING', detail: 'changes are held until an admin replays the log and finishes recovery' }] : []), ...(await monitor.alerts())],
     }));
     api.get('/api/v1/admin/health', { onRequest: admin }, async () => ({ ...(await monitor.health()), sseClients: streams.count() }));
+
+    // --- Demo scheduled jobs (FR-17, SEC-33): Vercel Cron sends GET with the secret. Not registered on a ward server. ---
+    if (opts.demo && opts.cronSecret) {
+      const expected = Buffer.from(`Bearer ${opts.cronSecret}`);
+      const cron = async (req: FastifyRequest, reply: FastifyReply) => {
+        const got = Buffer.from(req.headers.authorization ?? '');
+        if (got.length !== expected.length || !timingSafeEqual(got, expected)) return deny(reply, 401, 'CRON_UNAUTHORIZED', 'Not allowed');
+      };
+      api.get('/api/v1/cron/reset', { onRequest: cron }, async () => {
+        await opts.onDemoReset?.();
+        return { ok: true };
+      });
+      api.get('/api/v1/cron/verify-chain', { onRequest: cron }, async () => app.checkChain());
+    }
 
     // --- Audit view (FR-14, SEC-18): newest first, paged with `before` ---
     api.get('/api/v1/audit', { onRequest: requireSession(['charge', 'admin']) }, async (req, reply) => {
