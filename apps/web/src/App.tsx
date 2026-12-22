@@ -136,8 +136,7 @@ function Ready({ engine, branding, showBranding }: { engine: SyncEngine; brandin
     const t = setInterval(check, 60_000);
     return () => clearInterval(t);
   }, [watchesAlerts, s.online, locked]);
-  // FR-16: the ward server's branding whenever the tablet is online.
-  // Also every minute while online and when the app comes back to the front, so a tablet that stays online sees admin changes.
+  // FR-16: the ward server's branding when the tablet comes online, every minute while online and when the app comes back to the front, so a tablet that stays online sees admin changes.
   useEffect(() => {
     if (!s.online) return;
     const refresh = () => void refreshBranding(db, net).then(showBranding);
