@@ -66,7 +66,7 @@ describe('branding routes', () => {
   it('starts empty and is readable without signing in', async () => {
     const r = await app.inject({ method: 'GET', url: '/api/v1/branding' });
     expect(r.statusCode).toBe(200);
-    expect(r.json()).toEqual({ hospitalName: null, accent: null, logo: null, bays: null, ward: 'Demo Ward' });
+    expect(r.json()).toEqual({ hospitalName: null, accent: null, logo: null, bays: null, ward: 'Demo Ward', demo: false });
   });
 
   it('an admin saves name, colour and bays; the change is audited', async () => {
@@ -107,6 +107,21 @@ describe('branding routes', () => {
     expect(await code('admin', Buffer.concat([png(64, 64), Buffer.alloc(204_800)]))).toEqual([413, 'PAYLOAD_TOO_LARGE']);
     expect(await code('charge', png(64, 64))).toEqual([403, 'ROLE_FORBIDDEN']);
     expect((await owner.query('SELECT count(*)::int AS n FROM ward_settings')).rows[0].n).toBe(0);
+  });
+
+  it('sends an ETag and answers 304 when the tablet already has this branding', async () => {
+    const first = await app.inject({ method: 'GET', url: '/api/v1/branding' });
+    const etag = String(first.headers.etag);
+    expect(etag).toMatch(/^"[0-9a-f]{16}"$/);
+    expect(first.json().demo).toBe(false);
+    const again = await app.inject({ method: 'GET', url: '/api/v1/branding', headers: { 'if-none-match': etag } });
+    expect(again.statusCode).toBe(304);
+    const weak = await app.inject({ method: 'GET', url: '/api/v1/branding', headers: { 'if-none-match': `W/${etag}` } });
+    expect(weak.statusCode).toBe(304); // a compressing proxy weakens ETags
+    await put('admin', '/api/v1/admin/branding', SETTINGS);
+    const changed = await app.inject({ method: 'GET', url: '/api/v1/branding', headers: { 'if-none-match': etag } });
+    expect(changed.statusCode).toBe(200);
+    expect(changed.headers.etag).not.toBe(etag);
   });
 
   // Last: the limit's counter lives in the shared app for the rest of this file.

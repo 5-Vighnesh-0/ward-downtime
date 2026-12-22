@@ -3,7 +3,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import { buildApp } from '../src/app.ts';
 import { createDb } from '../src/db.ts';
-import { addDevice, addStaff, APP_URL, CSRF, ORIGIN, OWNER_URL, reset, sessionCookie } from './support.ts';
+import { addDevice, addStaff, APP_URL, CSRF, deviceSig, ORIGIN, OWNER_URL, reset, sessionCookie } from './support.ts';
 
 const owner = new pg.Pool({ connectionString: OWNER_URL });
 const app_ = createDb(APP_URL);
@@ -50,6 +50,102 @@ describe('blocked actions (SEC-33)', () => {
       } finally {
         await app.close();
       }
+    }
+  });
+});
+
+describe('one-tap sign-in and auto-approval (FR-17)', () => {
+  it('is 404 outside demo mode', async () => {
+    const app = buildApp(app_.db, { origin: ORIGIN, ward: 'Demo Ward' });
+    try {
+      const r = await app.inject({ method: 'POST', url: '/api/v1/demo/signin', headers: CSRF, payload: { role: 'nurse' } });
+      expect(r.statusCode).toBe(404);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('signs an active tablet in as each role, audited', async () => {
+    const app = buildApp(app_.db, { origin: ORIGIN, demo: true, ward: 'Demo Ward' });
+    try {
+      const d = await addDevice(app_.pool);
+      await addStaff(app_.pool, 'S-0901', 'admin');
+      await addStaff(app_.pool, 'S-0902', 'charge');
+      await addStaff(app_.pool, 'S-0903', 'nurse');
+      for (const [role, staffId] of [['admin', 'S-0901'], ['charge', 'S-0902'], ['nurse', 'S-0903']] as const) {
+        const r = await app.inject({
+          method: 'POST',
+          url: '/api/v1/demo/signin',
+          headers: { ...CSRF, 'x-wdb-device-sig': deviceSig(d, 'POST', '/api/v1/demo/signin') },
+          payload: { role },
+        });
+        expect(r.statusCode).toBe(201);
+        expect(r.json()).toMatchObject({ staffId, role });
+        expect(String(r.headers['set-cookie'])).toMatch(/^wdb_sid=/);
+      }
+      const { rows } = await owner.query("SELECT count(*)::int AS n FROM audit_log WHERE action = 'SIGNIN_OK' AND code = 'demo'");
+      expect(rows[0].n).toBe(3);
+      const bad = await app.inject({ method: 'POST', url: '/api/v1/demo/signin', headers: { ...CSRF, 'x-wdb-device-sig': deviceSig(d, 'POST', '/api/v1/demo/signin') }, payload: { role: 'clerk' } });
+      expect(bad.statusCode).toBe(422);
+      const unsigned = await app.inject({ method: 'POST', url: '/api/v1/demo/signin', headers: CSRF, payload: { role: 'nurse' } });
+      expect(unsigned.statusCode).toBe(401);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('answers 503 while the demo staff are missing (mid-reset)', async () => {
+    const app = buildApp(app_.db, { origin: ORIGIN, demo: true, ward: 'Demo Ward' });
+    try {
+      const d = await addDevice(app_.pool);
+      const r = await app.inject({ method: 'POST', url: '/api/v1/demo/signin', headers: { ...CSRF, 'x-wdb-device-sig': deviceSig(d, 'POST', '/api/v1/demo/signin') }, payload: { role: 'nurse' } });
+      expect([r.statusCode, r.json().error.code]).toEqual([503, 'DEMO_NOT_SEEDED']);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('approves new tablets on enrolment in demo mode only', async () => {
+    for (const demo of [true, false]) {
+      await reset(owner);
+      const app = buildApp(app_.db, { origin: ORIGIN, demo, ward: 'Demo Ward' });
+      try {
+        const deviceId = crypto.randomUUID();
+        const r = await app.inject({ method: 'POST', url: '/api/v1/devices', headers: CSRF, payload: { deviceId, publicKey: 'A'.repeat(43), label: 'Demo tablet' } });
+        expect(r.statusCode).toBe(202);
+        const { rows } = await owner.query('SELECT status FROM devices WHERE device_id = $1', [deviceId]);
+        expect(rows[0].status).toBe(demo ? 'active' : 'pending');
+      } finally {
+        await app.close();
+      }
+    }
+  });
+
+  it('shares one limit of 10 an hour per client between enrolment and demo sign-in (SEC-23)', async () => {
+    const app = buildApp(app_.db, { origin: ORIGIN, demo: true, ward: 'Demo Ward' });
+    try {
+      const post = (url: string) => app.inject({ method: 'POST', url, headers: CSRF, payload: {} });
+      for (let i = 0; i < 5; i++) {
+        expect((await post('/api/v1/devices')).statusCode).toBe(422);
+        expect((await post('/api/v1/demo/signin')).statusCode).toBe(422);
+      }
+      for (const url of ['/api/v1/devices', '/api/v1/demo/signin']) {
+        const r = await post(url);
+        expect([url, r.statusCode, r.json().error.code]).toEqual([url, 429, 'RATE_LIMITED']);
+      }
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe('branding flag (FR-17)', () => {
+  it('tells tablets this server is the demo', async () => {
+    const app = buildApp(app_.db, { origin: ORIGIN, demo: true, ward: 'Demo Ward' });
+    try {
+      expect((await app.inject({ method: 'GET', url: '/api/v1/branding' })).json().demo).toBe(true);
+    } finally {
+      await app.close();
     }
   });
 });
