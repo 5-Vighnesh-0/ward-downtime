@@ -65,4 +65,5 @@ export interface Branding {
   logo: string | null;
   bays: Bays | null;
   ward: string | null;
+  demo?: boolean; // FR-17: true only on the recruiter demo
 }
