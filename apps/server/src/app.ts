@@ -17,6 +17,7 @@ import { readEntries } from './entries.ts';
 import { createAuditExport, createRecoveryExport, replayEntries, type ExportFile } from './recovery.ts';
 import { publicKeyFromRaw } from './signature.ts';
 import type { ChainResult } from './chain.ts';
+import { assertDemoWard } from './demo.ts';
 import { createMonitor, SKEW_ALERT_MS } from './monitor.ts';
 import { createStreams } from './stream.ts';
 
@@ -28,6 +29,11 @@ export interface AppOptions {
   ward?: string | null; // shown in recovery exports (WDB_WARD_NAME)
   log?: { level: string; stream?: NodeJS.WritableStream }; // JSON logs (design.md §13.1); off when absent
   proxyHops?: number; // 1 behind Caddy, so rate limits see the tablet's address, not Caddy's
+  demo?: boolean; // FR-17 recruiter demo (Vercel entry only); never set by main.ts
+  cronSecret?: string; // demo scheduled jobs: Authorization: Bearer <secret>
+  onDemoReset?: () => Promise<void>; // demo nightly reset (needs the owner role, so the entry provides it)
+  streamPollMs?: number; // also look for new entries on a timer, so updates cross server copies (Vercel)
+  streamMaxMs?: number; // close each stream before the platform's time limit; the tablet reconnects
 }
 
 // Never logged (design.md §13.1). Bodies are never logged at all; these guard anything passed to the logger.
@@ -87,6 +93,7 @@ const AuditQuery = z.strictObject({
 const error = (code: string, message: string, details?: unknown) => ({ error: { code, message, ...(details ? { details } : {}) } });
 
 export function buildApp(db: Db, opts: AppOptions): FastifyInstance {
+  if (opts.demo) assertDemoWard(opts.ward ?? null);
   const app = Fastify({
     bodyLimit: 262_144, // SEC-23
     logger: opts.log ? { level: opts.log.level, redact: { paths: LOG_REDACT, censor: '[REDACTED]' }, ...(opts.log.stream ? { stream: opts.log.stream } : {}) } : false,
@@ -100,6 +107,7 @@ export function buildApp(db: Db, opts: AppOptions): FastifyInstance {
     requestIdHeader: false,
   });
   const monitor = createMonitor(db, app.log);
+  if (opts.demo) app.log.warn({ event: 'demo_mode' }, 'Demo mode: one-tap sign-in and auto-approval are on (SEC-33)');
   app.decorate('checkChain', monitor.checkChain);
   const bus = new EventEmitter().setMaxListeners(100);
   const streams = createStreams(db, bus, { backlog: opts.streamBacklog ?? 1000, pingMs: opts.streamPingMs ?? 20_000 });
@@ -181,6 +189,11 @@ export function buildApp(db: Db, opts: AppOptions): FastifyInstance {
     if (offset !== null && Math.abs(offset) > SKEW_ALERT_MS && !(row.offset !== null && Math.abs(row.offset) > SKEW_ALERT_MS)) {
       await audit(req, { staffId: row.s.staffId, deviceId: row.s.deviceId, action: 'CLOCK_SKEW', outcome: 'ok', code: String(offset) });
     }
+  };
+
+  // SEC-33: in the public demo, refuse actions that could lock other visitors out until the nightly reset.
+  const notInDemo = async (_req: FastifyRequest, reply: FastifyReply) => {
+    if (opts.demo) return deny(reply, 403, 'DEMO_BLOCKED', 'Not available in the demo');
   };
 
   /** Device named and signed in X-WDB-Device-Sig, or null. */
@@ -376,7 +389,7 @@ export function buildApp(db: Db, opts: AppOptions): FastifyInstance {
       }
     });
 
-    api.post('/api/v1/admin/devices/:id/revoke', { onRequest: admin }, async (req, reply) => {
+    api.post('/api/v1/admin/devices/:id/revoke', { onRequest: [admin, notInDemo] }, async (req, reply) => {
       const p = IdParam.safeParse(req.params);
       if (!p.success) return deny(reply, 404, 'NOT_FOUND', 'Device not found');
       try {
@@ -411,7 +424,7 @@ export function buildApp(db: Db, opts: AppOptions): FastifyInstance {
       return reply.code(201).send({ staffId: b.data.staffId, displayName: b.data.displayName, role: b.data.role, status: 'active' });
     });
 
-    api.patch('/api/v1/admin/staff/:id', { onRequest: admin }, async (req, reply) => {
+    api.patch('/api/v1/admin/staff/:id', { onRequest: [admin, notInDemo] }, async (req, reply) => {
       const id = staffId.safeParse((req.params as { id?: string }).id);
       const b = StaffPatch.safeParse(req.body);
       if (!id.success) return deny(reply, 404, 'NOT_FOUND', 'Staff member not found');
@@ -430,7 +443,7 @@ export function buildApp(db: Db, opts: AppOptions): FastifyInstance {
     const ward = opts.ward ?? null;
     api.get('/api/v1/branding', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async () => readBranding(db, ward)); // tablets poll once a minute
 
-    api.put('/api/v1/admin/branding', { onRequest: admin }, async (req, reply) => {
+    api.put('/api/v1/admin/branding', { onRequest: [admin, notInDemo] }, async (req, reply) => {
       const b = BrandingUpdate.safeParse(req.body);
       if (!b.success) return reply.code(422).send(error('VALIDATION_FAILED', 'Invalid branding', z.flattenError(b.error)));
       const by = (req.auth as Auth).staffId;
@@ -438,7 +451,7 @@ export function buildApp(db: Db, opts: AppOptions): FastifyInstance {
       return readBranding(db, ward);
     });
 
-    api.put('/api/v1/admin/branding/logo', { onRequest: admin, bodyLimit: MAX_LOGO_BYTES }, async (req, reply) => {
+    api.put('/api/v1/admin/branding/logo', { onRequest: [admin, notInDemo], bodyLimit: MAX_LOGO_BYTES }, async (req, reply) => {
       if (!Buffer.isBuffer(req.body)) return deny(reply, 415, 'BAD_REQUEST', 'Send the logo as image/png or image/jpeg');
       const body = req.body;
       const problem = logoProblem(body);
@@ -474,7 +487,7 @@ export function buildApp(db: Db, opts: AppOptions): FastifyInstance {
     });
 
     // --- Queue import (§8.4): a saved device file, verified with that device's own key, appended by the normal rules ---
-    api.post('/api/v1/recovery/queue-import', { onRequest: admin }, async (req, reply) => {
+    api.post('/api/v1/recovery/queue-import', { onRequest: [admin, notInDemo] }, async (req, reply) => {
       const b = Import.safeParse(req.body);
       if (!b.success) return reply.code(422).send(error('VALIDATION_FAILED', 'Invalid import', z.flattenError(b.error)));
       const auth = req.auth as Auth;
@@ -502,7 +515,7 @@ export function buildApp(db: Db, opts: AppOptions): FastifyInstance {
     });
 
     // §11.4: the admin has replayed from the most complete tablet; tablets may push again.
-    api.post('/api/v1/recovery/end', { onRequest: admin }, async (req, reply) => {
+    api.post('/api/v1/recovery/end', { onRequest: [admin, notInDemo] }, async (req, reply) => {
       const auth = req.auth as Auth;
       // A tablet has shown it holds entries this server lacks: ending now would let others take those serverSeqs.
       const [h] = await db.select({ lastSeq: logHead.lastSeq }).from(logHead).where(eq(logHead.id, 1));
