@@ -137,6 +137,7 @@ describe('Vercel entry (FR-17)', () => {
     DATABASE_URL_UNPOOLED: OWNER_URL,
     WDB_APP_PASSWORD: 'p@ss/%41:word',
     WDB_DEMO: '1',
+    VERCEL_ENV: 'production',
     WDB_WARD_NAME: 'Demo Ward',
     WDB_ORIGIN: ORIGIN,
     CRON_SECRET: 'test-secret',
@@ -170,18 +171,38 @@ describe('Vercel entry (FR-17)', () => {
     }
   });
 
+  it('has no scheduled jobs on a preview, which shares the production database', async () => {
+    for (const [k, v] of Object.entries({ ...ENTRY_ENV, VERCEL_ENV: 'preview' })) vi.stubEnv(k, v);
+    vi.resetModules();
+    const { default: handler } = await import('../src/vercel.ts');
+    const server = createServer((req, res) => void handler(req, res));
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    try {
+      for (const job of ['reset', 'verify-chain']) {
+        const r = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/cron/${job}`, { headers: { authorization: 'Bearer test-secret' } });
+        expect([job, r.status]).toEqual([job, 404]);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      server.closeAllConnections();
+      await new Promise((done) => server.close(done));
+    }
+  });
+
   it('only a production build migrates the database, which previews share', () => {
     const script = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8')).scripts['vercel-build'] as string;
     const bin = mkdtempSync(join(tmpdir(), 'wdb-build-'));
     try {
-      writeFileSync(join(bin, 'pnpm'), '#!/bin/sh\necho "$* url=$DATABASE_URL"\n'); // stands in for pnpm: prints the steps
+      writeFileSync(join(bin, 'pnpm'), '#!/bin/sh\necho "$* url=$DATABASE_URL"\n[ "$FAIL" != "${3:-}" ]\n'); // stands in for pnpm: prints the steps, fails step $FAIL
       chmodSync(join(bin, 'pnpm'), 0o755);
       const build = (env: Record<string, string>) =>
-        execFileSync('/bin/sh', ['-c', script], { encoding: 'utf8', env: { PATH: bin, DATABASE_URL_UNPOOLED: 'direct', ...env } }).trim().split('\n');
+        execFileSync('/bin/sh', ['-c', script], { encoding: 'utf8', env: { PATH: bin, FAIL: 'none', DATABASE_URL_UNPOOLED: 'direct', ...env } }).trim().split('\n');
       const steps = ['--filter @wdb/web build url=', '--filter @wdb/server build:vercel url='];
       expect(build({ VERCEL_ENV: 'production' })).toEqual([...steps, '--filter @wdb/server migrate url=direct']);
-      expect(build({ VERCEL_ENV: 'preview' })).toEqual(steps);
-      expect(build({})).toEqual(steps);
+      expect(() => build({ VERCEL_ENV: 'production', FAIL: 'migrate' })).toThrow();
+      const skipped = [...steps, 'Not a production build: migrations and the wdb_app password skipped'];
+      expect(build({ VERCEL_ENV: 'preview' })).toEqual(skipped);
+      expect(build({})).toEqual(skipped);
     } finally {
       rmSync(bin, { recursive: true });
     }

@@ -27,7 +27,8 @@ const app = buildApp(db, {
   origin: env('WDB_ORIGIN'),
   ward,
   demo: env('WDB_DEMO') === '1',
-  cronSecret: env('CRON_SECRET'),
+  // Previews share the production database, so only production has the reset and its migrations (404 elsewhere).
+  ...(process.env.VERCEL_ENV === 'production' ? { cronSecret: env('CRON_SECRET') } : {}),
   onDemoReset: async () => {
     const owner = createDb(ownerUrl);
     try {

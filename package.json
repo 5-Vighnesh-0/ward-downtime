@@ -15,7 +15,7 @@
     "seed": "node tools/src/seed.ts",
     "synthea:labels": "node tools/src/synthea-labels.ts",
     "e2e": "pnpm --filter @wdb/web e2e",
-    "vercel-build": "pnpm --filter @wdb/web build && pnpm --filter @wdb/server build:vercel && if [ \"$VERCEL_ENV\" = production ]; then DATABASE_URL=\"$DATABASE_URL_UNPOOLED\" pnpm --filter @wdb/server migrate; fi"
+    "vercel-build": "pnpm --filter @wdb/web build && pnpm --filter @wdb/server build:vercel && if [ \"$VERCEL_ENV\" = production ]; then DATABASE_URL=\"$DATABASE_URL_UNPOOLED\" pnpm --filter @wdb/server migrate; else echo 'Not a production build: migrations and the wdb_app password skipped'; fi"
   },
   "devDependencies": {
     "eslint": "10.13.0",
