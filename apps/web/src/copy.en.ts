@@ -24,7 +24,7 @@ export const copy = {
   idleWarning: 'Locking in 30 seconds because no one has used this tablet.',
   conflictTitle: (n: number) => `Conflict: ${n} patients`,
   conflictHelp: 'A charge nurse must choose who stays in this bed.',
-  failed: (code: string) => `Failed: ward server would not accept this change (code ${code}). Tell IT. The change is kept in Save to file.`,
+  failed: (code: string): string => copy.reasons[code] ? `Failed: ${copy.reasons[code]}` : `Failed: ward server would not accept this change (code ${code}). Tell IT. The change is kept in Save to file.`,
   blocked: 'Not shown on the board: the bed was taken before this was sent. It will appear as a conflict once sent.',
   notApplied: (reason: string) => `Not applied (${reason}).`,
   notKept: 'Not kept: a charge nurse chose another patient for this bed.',
@@ -64,5 +64,7 @@ export const copy = {
     ALREADY_RESOLVED: 'Someone else resolved this conflict first.',
     PATIENT_NOT_PLACED: 'Resolve the conflict first.',
     NOT_PLACED: 'The patient was not in a bed, so nothing changed.',
+    DEMO_BLOCKED: 'Not available in the demo.',
+    DEMO_FULL: 'The demo is full until tonight’s reset.',
   } as Record<string, string>,
 };

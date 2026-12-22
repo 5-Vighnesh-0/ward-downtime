@@ -334,7 +334,7 @@ function Ready({ engine, branding, showBranding }: { engine: SyncEngine; brandin
           {tab === 'changes' && <MyChangesScreen engine={engine} isAdmin={session.role === 'admin'} />}
           {tab === 'recovery' && <RecoveryScreen engine={engine} net={net} isAdmin={session.role === 'admin'} recovering={alerts.some((a) => a.code === 'RECOVERING')} />}
           {tab === 'audit' && <AuditScreen net={net} />}
-          {tab === 'admin' && <AdminScreen engine={engine} net={net} onBranding={() => void refreshBranding(db, net).then(showBranding)} />}
+          {tab === 'admin' && <AdminScreen engine={engine} net={net} demo={demo} onBranding={() => void refreshBranding(db, net).then(showBranding)} />}
         </div>
       </div>
       <LiveRegion message={announce} />

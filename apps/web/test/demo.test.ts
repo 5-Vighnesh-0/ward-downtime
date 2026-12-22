@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Dexie } from 'dexie';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { copy } from '../src/copy.en.ts';
 import { SignInScreen } from '../src/screens/Access.tsx';
 import { openDb, type WdbDb } from '../src/sync/db.ts';
 import { demoSignIn, enroll, enrollDemo, findDemo, forgetDemoTablet, offlineSwitch, type Net } from '../src/sync/device.ts';
@@ -258,5 +259,13 @@ describe('sign-in screen', () => {
       expect(html(true)).toContain(label);
       expect(html()).not.toContain(label);
     }
+  });
+});
+
+describe('changes the demo server refuses (SEC-33)', () => {
+  it('are explained in plain words in My changes; other codes still say to tell IT', () => {
+    expect(copy.failed('DEMO_FULL')).toBe('Failed: The demo is full until tonight’s reset.');
+    expect(copy.failed('DEMO_BLOCKED')).toBe('Failed: Not available in the demo.');
+    expect(copy.failed('ROLE_FORBIDDEN')).toContain('code ROLE_FORBIDDEN');
   });
 });
