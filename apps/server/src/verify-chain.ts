@@ -8,7 +8,12 @@ import { readEntries } from './entries.ts';
 
 const PAGE = 1000;
 
-export async function verifyChain(db: Db): Promise<ChainResult> {
+/** Reads the log and log_head from one snapshot: a push that lands in between must not look like tampering. */
+export function verifyChain(db: Db): Promise<ChainResult> {
+  return db.transaction(verifySnapshot, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+}
+
+async function verifySnapshot(db: Db): Promise<ChainResult> {
   let at = { seq: 0, hash: GENESIS_HASH.toString('hex') };
   for (;;) {
     const page = await readEntries(db, at.seq, PAGE);

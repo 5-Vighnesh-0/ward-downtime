@@ -1,10 +1,13 @@
 // SEC-T-TAMPER, INT-CHAIN: the log is append-only for the app and tampering by the owner is detected.
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import pg from 'pg';
 import { appendBatch } from '../src/append.ts';
 import { createDb } from '../src/db.ts';
+import * as entries from '../src/entries.ts';
 import { verifyChain } from '../src/verify-chain.ts';
-import { addDevice, addStaff, admitOn, APP_URL, OWNER_URL, reset, sessionCookie } from './support.ts';
+import { addDevice, addStaff, admitOn, APP_URL, OWNER_URL, reset, sessionCookie, type TestDevice } from './support.ts';
+
+vi.mock('../src/entries.ts', { spy: true }); // real functions; one test makes a push land mid-check
 
 const owner = new pg.Pool({ connectionString: OWNER_URL });
 const { db, pool } = createDb(APP_URL);
@@ -14,10 +17,11 @@ afterAll(async () => {
   await owner.end();
 });
 
+let d: TestDevice;
 beforeEach(async () => {
   await reset(owner);
   await addStaff(pool, 'S-0001', 'clerk');
-  const d = await addDevice(pool);
+  d = await addDevice(pool);
   await sessionCookie(pool, 'S-0001', d.deviceId);
   await appendBatch(db, d.deviceId, [admitOn(d, 1), admitOn(d, 2), admitOn(d, 3)]);
 });
@@ -36,6 +40,17 @@ describe('append-only log', () => {
 
   it('verify-chain passes on an untouched log', async () => {
     expect(await verifyChain(db)).toMatchObject({ ok: true, headSeq: 3 });
+  });
+
+  it('verify-chain is not fooled by a push that lands while it runs', async () => {
+    const { readEntries } = await vi.importActual<typeof entries>('../src/entries.ts');
+    vi.mocked(entries.readEntries).mockImplementationOnce(async (...args) => {
+      const page = await readEntries(...args);
+      await appendBatch(db, d.deviceId, [admitOn(d, 4)]); // on another connection, after the log is read and before log_head is
+      return page;
+    });
+    expect(await verifyChain(db)).toMatchObject({ ok: true, headSeq: 3 });
+    expect(await verifyChain(db)).toMatchObject({ ok: true, headSeq: 4 });
   });
 
   it('verify-chain finds an owner who disables the trigger and edits history', async () => {
