@@ -1,7 +1,10 @@
 // Bed card states and accessible names (design.md §10.4, FR-10).
 import { describe, expect, it } from 'vitest';
-import { replay, type AnyEvent } from '@wdb/shared';
-import { cardName, cardState, countLabel, FILTERS, groupByBay, matches, notesFor, taskSummary, type CardState } from '../src/ui/bedState.ts';
+import { emptyBoard, replay, type AnyEvent, type Board } from '@wdb/shared';
+import {
+  activityLine, cardName, cardState, FILTERS, groupByBay, initials, lateTaskBeds, matches, notesFor, occupancy, recentActivity, relativeAge, shortName,
+  taskSummary, timeInBedMs, type CardState,
+} from '../src/ui/bedState.ts';
 
 let n = 0;
 const ev = (type: AnyEvent['type'], payload: object, basedOn = 0): AnyEvent =>
@@ -37,25 +40,38 @@ describe('cardState', () => {
 
 describe('cardName', () => {
   it('says the status in words, never by colour alone', () => {
-    expect(cardName('Bed 4', { kind: 'empty' })).toBe('Bed 4, empty');
+    expect(cardName('Bed 4', { kind: 'empty' })).toBe('Bed 4, empty, ready');
     expect(cardName('Bed 4', { kind: 'occupied', patientId: 'T-K3P-0001', label: 'Rowan Ashby', pending: false })).toBe('Bed 4, Rowan Ashby, confirmed');
     expect(cardName('Bed 4', { kind: 'occupied', patientId: 'T-K3P-0001', label: 'Rowan Ashby', pending: true })).toBe('Bed 4, Rowan Ashby, not sent, not yet confirmed by ward server');
     expect(cardName('Bed 4', { kind: 'conflict', count: 2 })).toBe('Bed 4, conflict: 2 patients, charge nurse must choose');
     expect(cardName('Bed 4', { kind: 'pendingOut', patientId: 'T-K3P-0001', label: 'Rowan Ashby' })).toBe('Bed 4, Rowan Ashby, not sent: move or discharge');
   });
 
-  it('adds open and overdue tasks right after the main words, as the card shows them', () => {
+  it('adds open and late tasks right after the main words, as the card shows them', () => {
     const t = { open: 2, overdue: 1 };
-    expect(cardName('Bed 4', { kind: 'empty' }, t)).toBe('Bed 4, empty, 2 tasks, 1 overdue');
+    expect(cardName('Bed 4', { kind: 'empty' }, t)).toBe('Bed 4, empty, 2 tasks, 1 late, ready');
     expect(cardName('Bed 4', { kind: 'occupied', patientId: 'T-K3P-0001', label: 'Rowan Ashby', pending: true }, { open: 1, overdue: 0 })).toBe(
       'Bed 4, Rowan Ashby, 1 task, not sent, not yet confirmed by ward server',
     );
-    expect(cardName('Bed 4', { kind: 'conflict', count: 2 }, t)).toBe('Bed 4, conflict: 2 patients, 2 tasks, 1 overdue, charge nurse must choose');
-    expect(cardName('Bed 4', { kind: 'empty' }, { open: 0, overdue: 0 })).toBe('Bed 4, empty');
+    expect(cardName('Bed 4', { kind: 'conflict', count: 2 }, t)).toBe('Bed 4, conflict: 2 patients, 2 tasks, 1 late, charge nurse must choose');
+    expect(cardName('Bed 4', { kind: 'empty' }, { open: 0, overdue: 0 })).toBe('Bed 4, empty, ready');
     expect(cardName('Bed 4', { kind: 'occupied', patientId: 'T-K3P-0001', label: 'Rowan Ashby', pending: false }, t, 2)).toBe(
-      'Bed 4, Rowan Ashby, 2 tasks, 1 overdue, 2 notes, confirmed',
+      'Bed 4, Rowan Ashby, 2 tasks, 1 late, 2 notes, confirmed',
     );
-    expect(cardName('Bed 4', { kind: 'empty' }, undefined, 1)).toBe('Bed 4, empty, 1 note');
+    expect(cardName('Bed 4', { kind: 'empty' }, undefined, 1)).toBe('Bed 4, empty, 1 note, ready');
+  });
+});
+
+describe('cardName time in bed', () => {
+  const occupied = { kind: 'occupied', patientId: 'T-K3P-0001', label: 'Rowan Ashby', pending: false } as const;
+  it('ends an occupied name with the time in bed', () => {
+    expect(cardName('Bed 4', occupied, { open: 1, overdue: 0 }, 1, '3 h')).toBe('Bed 4, Rowan Ashby, 1 task, 1 note, confirmed, in bed 3 h');
+    expect(cardName('Bed 4', { ...occupied, pending: true }, undefined, 0, '3 h')).toBe('Bed 4, Rowan Ashby, not sent, not yet confirmed by ward server, in bed 3 h');
+  });
+  it('ignores it for every other state', () => {
+    for (const s of [{ kind: 'empty' }, { kind: 'conflict', count: 2 }, { kind: 'pendingOut', patientId: 'T-K3P-0001', label: 'Rowan Ashby' }] as CardState[]) {
+      expect(cardName('Bed 4', s, undefined, 0, '3 h')).toBe(cardName('Bed 4', s));
+    }
   });
 });
 
@@ -77,9 +93,9 @@ describe('board filters', () => {
   it('each state shows under All and its own filters only', () => {
     const states: [CardState, string[]][] = [
       [{ kind: 'empty' }, ['All', 'Empty']],
-      [{ kind: 'occupied', patientId: 'T-K3P-0001', label: 'Rowan Ashby', pending: false }, ['All', 'Occupied']],
-      [{ kind: 'occupied', patientId: 'T-K3P-0001', label: 'Rowan Ashby', pending: true }, ['All', 'Occupied', 'Pending']],
-      [{ kind: 'pendingOut', patientId: 'T-K3P-0001', label: 'Rowan Ashby' }, ['All', 'Occupied', 'Pending']],
+      [{ kind: 'occupied', patientId: 'T-K3P-0001', label: 'Rowan Ashby', pending: false }, ['All']],
+      [{ kind: 'occupied', patientId: 'T-K3P-0001', label: 'Rowan Ashby', pending: true }, ['All', 'Pending']],
+      [{ kind: 'pendingOut', patientId: 'T-K3P-0001', label: 'Rowan Ashby' }, ['All', 'Pending']],
       [{ kind: 'conflict', count: 2 }, ['All', 'Conflict']],
     ];
     for (const [s, want] of states) expect(FILTERS.filter((f) => matches(f, s))).toEqual(want);
@@ -118,12 +134,110 @@ describe('groupByBay (spec 2026-11-18 §1.2)', () => {
   });
 });
 
-describe('countLabel', () => {
-  it('reads like the counts row', () => {
-    expect(countLabel('Occupied', 8)).toBe('8 occupied');
-    expect(countLabel('Empty', 3)).toBe('3 empty');
-    expect(countLabel('Conflict', 1)).toBe('1 conflict');
-    expect(countLabel('Conflict', 0)).toBe('0 conflicts');
-    expect(countLabel('Pending', 2)).toBe('2 not sent');
+const board = (): Board => {
+  const b = emptyBoard();
+  b.beds = {
+    B01: { label: 'Bed 1', status: 'occupied', occupant: 'T-K3P-0001', placedBy: 'e1', placedAtSeq: 2 },
+    B02: { label: 'Bed 2', status: 'empty' },
+    B03: { label: 'Bed 3', status: 'conflict', conflictId: 'C-1' },
+    B04: { label: 'Bed 4', status: 'empty' },
+  };
+  b.patients = { 'T-K3P-0001': { label: 'Maxine Wilkinson', where: { kind: 'bed', bedId: 'B01' } } };
+  b.tasks = {
+    t1: { bedId: 'B01', title: 'Obs', assignee: null, dueAt: '2026-12-22T09:00:00.000Z', createdBy: 'S-0001', status: 'open', doneBy: null },
+    t2: { bedId: 'B01', title: 'Bloods', assignee: null, dueAt: null, createdBy: 'S-0001', status: 'open', doneBy: null },
+  };
+  return b;
+};
+
+describe('occupancy', () => {
+  it('counts conflicts as occupied and rounds the percentage', () => {
+    expect(occupancy(board())).toEqual({ occupied: 2, total: 4, free: 2, percent: 50 });
+    expect(occupancy(emptyBoard())).toEqual({ occupied: 0, total: 0, free: 0, percent: 0 });
+  });
+  it('counts a bed as full until its move or discharge is confirmed', () => {
+    const confirmed = log(ward, admitA);
+    const discharged = log(ward, admitA, ev('DISCHARGE', { patientId: 'T-K3P-0001', bedId: 'B01' }));
+    const moved = log(ward, admitA, ev('TRANSFER', { patientId: 'T-K3P-0001', fromBedId: 'B01', toBedId: 'B02' }));
+    expect(occupancy(discharged, confirmed)).toEqual({ occupied: 1, total: 2, free: 1, percent: 50 });
+    expect(occupancy(discharged)).toEqual({ occupied: 0, total: 2, free: 2, percent: 0 });
+    expect(occupancy(moved, confirmed)).toEqual({ occupied: 2, total: 2, free: 0, percent: 100 });
+  });
+});
+
+describe('lateTaskBeds', () => {
+  it('lists beds with an open task past its due time', () => {
+    expect([...lateTaskBeds(board(), Date.parse('2026-12-22T10:00:00Z'))]).toEqual(['B01']);
+    expect(lateTaskBeds(board(), Date.parse('2026-12-22T08:00:00Z')).size).toBe(0);
+  });
+});
+
+describe('initials and shortName', () => {
+  it('takes the first letters of the first two words', () => {
+    expect(initials('Maxine Wilkinson')).toBe('MW');
+    expect(initials('rowan')).toBe('R');
+    expect(initials('Ana María López')).toBe('AM');
+    expect(shortName('Maxine Wilkinson')).toBe('Maxine W.');
+    expect(shortName('Rowan')).toBe('Rowan');
+  });
+});
+
+describe('relativeAge and timeInBedMs', () => {
+  it('formats display-only ages', () => {
+    expect(relativeAge(20_000)).toBe('just now');
+    expect(relativeAge(25 * 60_000)).toBe('25 min');
+    expect(relativeAge(3 * 3_600_000 + 10 * 60_000)).toBe('3 h');
+    expect(relativeAge(2 * 86_400_000)).toBe('2 d');
+  });
+  it('uses server time corrected by the clock offset, and null when not confirmed', () => {
+    const now = Date.parse('2026-12-22T12:00:00Z');
+    expect(timeInBedMs('2026-12-22T09:00:00.000Z', now, null)).toBe(3 * 3_600_000);
+    expect(timeInBedMs('2026-12-22T09:00:00.000Z', now, 60_000)).toBe(3 * 3_600_000 + 60_000); // tablet 1 min behind the server
+    expect(timeInBedMs(null, now, null)).toBeNull();
+    expect(timeInBedMs('2026-12-22T13:00:00.000Z', now, null)).toBe(0); // never negative
+  });
+});
+
+describe('activityLine', () => {
+  const ev = (type: string, payload: object) => ({ type, payload, staffId: 'S-0903' }) as unknown as AnyEvent;
+  it('describes each change in plain words', () => {
+    const v = board();
+    expect(activityLine(ev('ADMIT', { patientId: 'T-K3P-0001', label: 'Maxine Wilkinson', bedId: 'B01' }), v)).toEqual({ bed: 'Bed 1', text: 'Maxine W. admitted' });
+    expect(activityLine(ev('TRANSFER', { patientId: 'T-K3P-0001', fromBedId: 'B02', toBedId: 'B01' }), v)).toEqual({ bed: 'Bed 1', text: 'Maxine W. moved from Bed 2' });
+    expect(activityLine(ev('DISCHARGE', { patientId: 'T-K3P-0001', bedId: 'B01' }), v)).toEqual({ bed: 'Bed 1', text: 'Maxine W. discharged' });
+    expect(activityLine(ev('RENAME', { patientId: 'T-K3P-0001', label: 'Maxine Wilkinson' }), v)).toEqual({ bed: 'Bed 1', text: 'renamed to Maxine W.' });
+    expect(activityLine(ev('TASK_CREATED', { bedId: 'B01', title: 'Obs' }), v)).toEqual({ bed: 'Bed 1', text: 'task added' });
+    expect(activityLine(ev('TASK_COMPLETED', { taskId: 't1' }), v)).toEqual({ bed: 'Bed 1', text: 'task done' });
+    expect(activityLine(ev('HANDOFF_NOTE_ADDED', { bedId: 'B01', text: 'x' }), v)).toEqual({ bed: 'Bed 1', text: 'note added' });
+    expect(activityLine(ev('RESOLVE_CONFLICT', { conflictId: 'C-1', keep: 'NONE', candidatesSeen: [] }), v)).toEqual({ bed: null, text: 'conflict resolved' });
+    expect(activityLine(ev('WARD_CONFIGURED', { beds: [] }), v)).toEqual({ bed: null, text: 'ward beds set up' });
+  });
+});
+
+describe('recentActivity', () => {
+  const ev = (type: string, payload: object, staffId = 'S-0903') => ({ type, payload, staffId }) as unknown as AnyEvent;
+  it('leaves out acked and refused items; puts unsent changes first, then confirmed ones by descending serverSeq, never by time', () => {
+    const v = board();
+    const now = Date.parse('2026-12-22T12:00:00Z');
+    const confirmed = [
+      { serverSeq: 7, serverTime: '2026-12-22T09:00:00.000Z', prevHash: '', hash: '', event: ev('TASK_CREATED', { bedId: 'B01', title: 'Obs' }) },
+      { serverSeq: 6, serverTime: '2026-12-22T11:50:00.000Z', prevHash: '', hash: '', event: ev('HANDOFF_NOTE_ADDED', { bedId: 'B01', text: 'x' }) },
+    ];
+    const unsent = [
+      { deviceSeq: 1, eventId: 'a', state: 'queued', event: ev('DISCHARGE', { patientId: 'T-K3P-0001', bedId: 'B01' }, 'S-0001') },
+      { deviceSeq: 2, eventId: 'b', state: 'acked', event: ev('TASK_CREATED', { bedId: 'B01', title: 'x' }) },
+      { deviceSeq: 3, eventId: 'c', state: 'refused', event: ev('RESOLVE_CONFLICT', { conflictId: 'C-1', keep: 'NONE', candidatesSeen: [] }) },
+    ] as const;
+    const out = recentActivity([...unsent], confirmed, v, now, null, 3);
+    expect(out.map((a) => [a.text, a.when])).toEqual([['Maxine W. discharged', 'Not sent'], ['task added', '3 h'], ['note added', '10 min']]);
+    expect(out[0]?.staffId).toBe('S-0001');
+  });
+});
+
+describe('Late filter', () => {
+  it('matches only beds with a late task', () => {
+    const s = { kind: 'occupied', patientId: 'T-K3P-0001', label: 'x', pending: false } as const;
+    expect(matches('Late', s, true)).toBe(true);
+    expect(matches('Late', s, false)).toBe(false);
   });
 });

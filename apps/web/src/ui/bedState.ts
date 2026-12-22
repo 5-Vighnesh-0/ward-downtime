@@ -1,5 +1,6 @@
 // What one bed card shows (design.md §10.4): the optimistic view compared with the confirmed board.
-import type { Bays, Board, Note } from '@wdb/shared';
+import type { AnyEvent, Bays, Board, Note } from '@wdb/shared';
+import type { LedgerEntry, OutboxItem } from '../sync/db.ts';
 
 export type CardState =
   | { kind: 'empty' }
@@ -31,20 +32,21 @@ export function taskSummary(view: Board, bedId: string, now: number): TaskSummar
   return { open: open.length, overdue: open.filter((t) => t.dueAt !== null && Date.parse(t.dueAt) < now).length };
 }
 
-/** "2 tasks, 1 overdue": the card shows the same words, so they stay inside its accessible name (WCAG 2.5.3). */
+/** "2 tasks, 1 late": the card shows the same words, so they stay inside its accessible name (WCAG 2.5.3). */
 export const taskWords = (t: TaskSummary | undefined): string[] =>
-  !t || t.open === 0 ? [] : [`${t.open} ${t.open === 1 ? 'task' : 'tasks'}`, ...(t.overdue ? [`${t.overdue} overdue`] : [])];
+  !t || t.open === 0 ? [] : [`${t.open} ${t.open === 1 ? 'task' : 'tasks'}`, ...(t.overdue ? [`${t.overdue} late`] : [])];
 
 /** "2 notes": handoff notes for the current occupant (notesFor), shown on the card like tasks. */
 export const noteWords = (n: number): string[] => (n === 0 ? [] : [`${n} ${n === 1 ? 'note' : 'notes'}`]);
 
-export function cardName(bedLabel: string, s: CardState, tasks?: TaskSummary, notes = 0): string {
+/** `inBed` ("3 h") is said only for an occupied bed. */
+export function cardName(bedLabel: string, s: CardState, tasks?: TaskSummary, notes = 0, inBed?: string): string {
   const t = [...taskWords(tasks), ...noteWords(notes)].map((w) => `, ${w}`).join('');
   switch (s.kind) {
     case 'empty':
-      return `${bedLabel}, empty${t}`;
+      return `${bedLabel}, empty${t}, ready`;
     case 'occupied':
-      return `${bedLabel}, ${s.label}${t}, ${s.pending ? 'not sent, not yet confirmed by ward server' : 'confirmed'}`;
+      return `${bedLabel}, ${s.label}${t}, ${s.pending ? 'not sent, not yet confirmed by ward server' : 'confirmed'}${inBed ? `, in bed ${inBed}` : ''}`;
     case 'conflict':
       return `${bedLabel}, conflict: ${s.count} patients${t}, charge nurse must choose`; // contains the visible text (WCAG 2.5.3)
     case 'pendingOut':
@@ -52,22 +54,22 @@ export function cardName(bedLabel: string, s: CardState, tasks?: TaskSummary, no
   }
 }
 
-export const FILTERS = ['All', 'Empty', 'Occupied', 'Conflict', 'Pending'] as const;
+export const FILTERS = ['All', 'Empty', 'Conflict', 'Pending', 'Late'] as const;
 export type Filter = (typeof FILTERS)[number];
 
-/** Board filters (design.md §10.2). A pending move or discharge still has its patient in the bed, so it counts as occupied. */
-export function matches(f: Filter, s: CardState): boolean {
+/** Board filters (spec 2026-12-22 §1): reached through the overview cards. `late` comes from lateTaskBeds. */
+export function matches(f: Filter, s: CardState, late = false): boolean {
   switch (f) {
     case 'All':
       return true;
     case 'Empty':
       return s.kind === 'empty';
-    case 'Occupied':
-      return s.kind === 'occupied' || s.kind === 'pendingOut';
     case 'Conflict':
       return s.kind === 'conflict';
     case 'Pending':
       return (s.kind === 'occupied' && s.pending) || s.kind === 'pendingOut';
+    case 'Late':
+      return late;
   }
 }
 
@@ -96,6 +98,77 @@ export function groupByBay<T extends { id: string }>(beds: T[], bays: Bays | nul
   return [...groups.filter((g) => g.beds.length > 0), ...(other.length ? [{ name: 'Other beds', beds: other }] : [])];
 }
 
-/** "8 occupied", "1 conflict": the counts row that replaces the filter buttons. */
-export const countLabel = (f: Exclude<Filter, 'All'>, n: number): string =>
-  f === 'Conflict' ? `${n} ${n === 1 ? 'conflict' : 'conflicts'}` : f === 'Pending' ? `${n} not sent` : `${n} ${f.toLowerCase()}`;
+/** "50% full, 6 of 12" (spec 2026-12-22 §1). Counted as the cards show it: a conflict holds the bed, and so does an unsent move or discharge. */
+export function occupancy(view: Board, confirmed: Board = view): { occupied: number; total: number; free: number; percent: number } {
+  const ids = Object.keys(view.beds);
+  const occupied = ids.filter((id) => cardState(id, view, confirmed).kind !== 'empty').length;
+  const total = ids.length;
+  return { occupied, total, free: total - occupied, percent: total === 0 ? 0 : Math.round((occupied / total) * 100) };
+}
+
+/** Beds with an open task past its due time. Tablet clock: display only, never ordering (SEC-12). */
+export function lateTaskBeds(view: Board, now: number): Set<string> {
+  return new Set(Object.entries(view.beds).filter(([id]) => taskSummary(view, id, now).overdue > 0).map(([id]) => id));
+}
+
+const words = (label: string) => label.trim().split(/\s+/).filter(Boolean);
+export const initials = (label: string): string => words(label).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('');
+export const shortName = (label: string): string => {
+  const [first, second] = words(label);
+  return second ? `${first} ${second[0]?.toUpperCase()}.` : (first ?? '');
+};
+
+/** "25 min", "3 h", "2 d": display only. */
+export function relativeAge(ms: number): string {
+  if (ms < 60_000) return 'just now';
+  if (ms < 3_600_000) return `${Math.floor(ms / 60_000)} min`;
+  if (ms < 86_400_000) return `${Math.floor(ms / 3_600_000)} h`;
+  return `${Math.floor(ms / 86_400_000)} d`;
+}
+
+/** Age of a server timestamp on this tablet. clockOffsetMs is server minus tablet (SEC-28); display only. */
+export function timeInBedMs(placedServerTime: string | null, now: number, clockOffsetMs: number | null): number | null {
+  if (!placedServerTime) return null;
+  return Math.max(0, now + (clockOffsetMs ?? 0) - Date.parse(placedServerTime));
+}
+
+export interface ActivityItem { key: string; bed: string | null; text: string; when: string; staffId: string }
+
+/** Recent activity (spec §3): unsent changes first (newest queued first), then confirmed ones in server order (descending
+ *  serverSeq). `acked` items are already in the ledger or about to be, and `refused` ones never happened, so both are left out. */
+export function recentActivity(unsent: readonly OutboxItem[], confirmed: readonly LedgerEntry[], view: Board, now: number, clockOffsetMs: number | null, limit: number): ActivityItem[] {
+  const queued = unsent.filter((o) => o.state !== 'acked' && o.state !== 'refused').reverse();
+  const done = [...confirmed].sort((a, b) => b.serverSeq - a.serverSeq);
+  return [
+    ...queued.map((o) => ({ key: `o${o.deviceSeq}`, ...activityLine(o.event, view), when: 'Not sent', staffId: o.event.staffId })),
+    ...done.map((r) => ({ key: `s${r.serverSeq}`, ...activityLine(r.event, view), when: relativeAge(timeInBedMs(r.serverTime, now, clockOffsetMs) ?? 0), staffId: r.event.staffId })),
+  ].slice(0, limit);
+}
+
+/** One recent-activity line in plain words (spec §1, §3). */
+export function activityLine(e: AnyEvent, view: Board): { bed: string | null; text: string } {
+  const bed = (id: string | undefined) => (id ? (view.beds[id]?.label ?? id) : null);
+  const who = (pid: string) => shortName(view.patients[pid]?.label ?? '');
+  switch (e.type) {
+    case 'ADMIT':
+      return { bed: bed(e.payload.bedId), text: `${shortName(e.payload.label)} admitted` };
+    case 'TRANSFER':
+      return { bed: bed(e.payload.toBedId), text: `${who(e.payload.patientId)} moved from ${bed(e.payload.fromBedId)}` };
+    case 'DISCHARGE':
+      return { bed: bed(e.payload.bedId), text: `${who(e.payload.patientId)} discharged` };
+    case 'RENAME': {
+      const where = view.patients[e.payload.patientId]?.where;
+      return { bed: where?.kind === 'bed' ? bed(where.bedId) : null, text: `renamed to ${shortName(e.payload.label)}` };
+    }
+    case 'TASK_CREATED':
+      return { bed: bed(e.payload.bedId), text: 'task added' };
+    case 'TASK_COMPLETED':
+      return { bed: bed(view.tasks[e.payload.taskId]?.bedId), text: 'task done' };
+    case 'HANDOFF_NOTE_ADDED':
+      return { bed: bed(e.payload.bedId), text: 'note added' };
+    case 'RESOLVE_CONFLICT':
+      return { bed: null, text: 'conflict resolved' };
+    case 'WARD_CONFIGURED':
+      return { bed: null, text: 'ward beds set up' };
+  }
+}
