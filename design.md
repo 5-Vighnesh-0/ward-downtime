@@ -1133,7 +1133,7 @@ Demo mode is the `demo` option of `buildApp`. `main.ts` (the ward install) never
       <SignInScreen>  <StaffPicker/> <PinPad/>
       <LockScreen>    <PinPad/>
       <BoardScreen>
-        <Overview/>                     // how full | free beds | needs attention | waiting | recent activity (§10.4)
+        <Overview/>                     // how full | free beds | waiting | needs attention | recent activity (§10.4)
         <BedGrid>  <BedCard/>×N         // status + occupant + SyncBadge
         <BedPanel>  (non-modal <dialog>, show())
           <AdmitForm/> <TransferPicker/> <RenameForm/> <DischargeConfirm/> <BedHistory/>
@@ -1164,11 +1164,19 @@ There is no drag-and-drop anywhere (WCAG 2.5.7).
 
 The ward map groups tiles by bay, a display-only grouping set in Admin → Hospital (FR-16); beds in no bay sit under "Other beds", and with no bays there is one "All beds" group. Each bay heading says how full it is ("Bay A · 4 of 6 full"). A dashed outline means empty or not sent, a red outline with a tint means conflict, and a ring means the bed is open in the side panel.
 
-**Overview row** (FR-1, FR-10, FR-15). Sits above the bays. Its layout follows its own width, not the window's, because the side rail and an open bed panel take space: one row from 960 px (about a 1200 px window), four cards with recent activity below them from 640 px, and two columns under that.
+**Overview row** (FR-1, FR-10, FR-15). Sits above the bays. Its layout follows its own width, not the window's, because the side rail and an open bed panel take space:
+- under 640 px: two columns
+- 640 to 799 px: how full, free beds and waiting in one row, needs attention under them, recent activity below
+- 800 to 959 px: the same, but with recent activity on the right, beside both rows
+- from 960 px: one row
+
+The reading order is the same at every width: how full, free beds, waiting, needs attention, recent activity.
+
+The cards:
 - How full: "50% full", "6 of 12 beds" and a bar in the accent colour. A bed in conflict counts as full. So does a bed with an unsent move or discharge, until the ward server confirms it (owner, 2026-12-22).
 - Free beds: toggles the Empty filter.
-- Needs attention: late tasks (Late filter), conflicts (Conflict filter) and changes not sent (Pending filter). Each shows only when its count is above 0, except that the active filter's button stays at 0 so it can be cleared.
 - Waiting for a bed: opens Unplaced.
+- Needs attention: late tasks (Late filter), conflicts (Conflict filter) and changes not sent (Pending filter). Each shows only when its count is above 0, except that the active filter's button stays at 0 so it can be cleared.
 - Recent activity: the 3 newest changes, unsent ones first, then confirmed ones by `serverSeq`, never by time. Refused changes are left out. The button is labelled "My changes", not "See all", because that screen lists only this tablet's changes (owner, 2026-12-22).
 
 Filters are Empty, Conflict, Pending and Late; there is no Occupied filter. One is active at a time, and tapping it again clears it.

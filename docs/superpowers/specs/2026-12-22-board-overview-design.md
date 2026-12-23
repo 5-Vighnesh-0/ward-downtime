@@ -18,14 +18,20 @@ Event log, server ordering, one patient per bed, human conflict resolution, no C
 
 ## 1. Overview row
 
-A row of cards above the bays on the Board screen. It replaces today's counts row of filter buttons (`countLabel` buttons in `apps/web/src/screens/Board.tsx`). The layout follows its own width, not the window's, because the side rail and an open bed panel take space: one row from 960 px (about a 1200 px window), four cards with recent activity below them from 640 px, and two columns under that.
+A row of cards above the bays on the Board screen. It replaces today's counts row of filter buttons (`countLabel` buttons in `apps/web/src/screens/Board.tsx`). The layout follows its own width, not the window's, because the side rail and an open bed panel take space:
+- under 640 px: two columns
+- 640 to 799 px: how full, free beds and waiting in one row, needs attention under them, recent activity below
+- 800 to 959 px: the same, but with recent activity on the right, beside both rows
+- from 960 px: one row
+
+The reading order is the same at every width: how full, free beds, waiting, needs attention, recent activity.
 
 | Card | Shows | Tap |
 |---|---|---|
 | How full | "50% full · 6 of 12" and a fullness bar in the accent colour | none (not a button) |
 | Free beds | "6 free beds" | toggles the Empty filter |
-| Needs attention | "2 late tasks" (amber), "1 conflict" (red), "1 not sent" (amber); each line only when its count is above 0, except that the active filter's button stays at 0 so it can be cleared; "Nothing needs attention" when there is no line to show | each line is its own toggle: late tasks → beds with a late task, conflict → Conflict filter, not sent → Pending filter |
 | Waiting for a bed | "1 waiting" ("No one waiting" at 0) | opens the Unplaced screen |
+| Needs attention | "2 late tasks" (amber), "1 conflict" (red), "1 not sent" (amber); each line only when its count is above 0, except that the active filter's button stays at 0 so it can be cleared; "Nothing needs attention" when there is no line to show | each line is its own toggle: late tasks → beds with a late task, conflict → Conflict filter, not sent → Pending filter |
 | Recent activity | the 3 newest changes, e.g. "Bed 2 · Maxine W. admitted · 10 min · S-0903"; unsent ones end "· Not sent" instead of a time; "No changes yet" when empty | "My changes" opens the My changes screen |
 
 - The Occupied filter goes away (occupied = not free); the Empty, Conflict and Pending filters stay, now reached through the cards; a new "late tasks" filter is added.
