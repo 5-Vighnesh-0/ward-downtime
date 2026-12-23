@@ -1,6 +1,7 @@
 // Bed card states and accessible names (design.md §10.4, FR-10).
 import { describe, expect, it } from 'vitest';
 import { emptyBoard, replay, type AnyEvent, type Board } from '@wdb/shared';
+import type { OutboxState } from '../src/sync/db.ts';
 import {
   activityLine, cardName, cardState, FILTERS, groupByBay, initials, lateTaskBeds, matches, notesFor, occupancy, recentActivity, relativeAge, shortName,
   taskSummary, timeInBedMs, type CardState,
@@ -163,6 +164,12 @@ describe('occupancy', () => {
     expect(occupancy(discharged)).toEqual({ occupied: 0, total: 2, free: 2, percent: 0 });
     expect(occupancy(moved, confirmed)).toEqual({ occupied: 2, total: 2, free: 0, percent: 100 });
   });
+  it('shows 100% only when every bed is full, and frees a bed once its discharge is confirmed', () => {
+    const full = log(ward, admitA, ev('ADMIT', { patientId: 'T-M7Q-0001', label: 'Mira Holt', bedId: 'B02' }));
+    expect(occupancy(full)).toEqual({ occupied: 2, total: 2, free: 0, percent: 100 });
+    const discharged = log(ward, admitA, ev('DISCHARGE', { patientId: 'T-K3P-0001', bedId: 'B01' }));
+    expect(occupancy(discharged, discharged)).toEqual({ occupied: 0, total: 2, free: 2, percent: 0 });
+  });
 });
 
 describe('lateTaskBeds', () => {
@@ -195,6 +202,7 @@ describe('relativeAge and timeInBedMs', () => {
     expect(timeInBedMs('2026-12-22T09:00:00.000Z', now, 60_000)).toBe(3 * 3_600_000 + 60_000); // tablet 1 min behind the server
     expect(timeInBedMs(null, now, null)).toBeNull();
     expect(timeInBedMs('2026-12-22T13:00:00.000Z', now, null)).toBe(0); // never negative
+    expect(timeInBedMs('2026-12-22T09:00:00.000Z', now, -7 * 86_400_000)).toBe(0); // tablet a week ahead of the server
   });
 });
 
@@ -211,6 +219,11 @@ describe('activityLine', () => {
     expect(activityLine(ev('HANDOFF_NOTE_ADDED', { bedId: 'B01', text: 'x' }), v)).toEqual({ bed: 'Bed 1', text: 'note added' });
     expect(activityLine(ev('RESOLVE_CONFLICT', { conflictId: 'C-1', keep: 'NONE', candidatesSeen: [] }), v)).toEqual({ bed: null, text: 'conflict resolved' });
     expect(activityLine(ev('WARD_CONFIGURED', { beds: [] }), v)).toEqual({ bed: null, text: 'ward beds set up' });
+  });
+  it('shows the ID of a bed this tablet does not know', () => {
+    const v = board();
+    expect(activityLine(ev('HANDOFF_NOTE_ADDED', { bedId: 'B99', text: 'x' }), v)).toEqual({ bed: 'B99', text: 'note added' });
+    expect(activityLine(ev('TRANSFER', { patientId: 'T-K3P-0001', fromBedId: 'B98', toBedId: 'B99' }), v)).toEqual({ bed: 'B99', text: 'Maxine W. moved from B98' });
   });
 });
 
@@ -231,6 +244,24 @@ describe('recentActivity', () => {
     const out = recentActivity([...unsent], confirmed, v, now, null, 3);
     expect(out.map((a) => [a.text, a.when])).toEqual([['Maxine W. discharged', 'Not sent'], ['task added', '3 h'], ['note added', '10 min']]);
     expect(out[0]?.staffId).toBe('S-0001');
+  });
+  const entry = (serverSeq: number, serverTime: string) => ({ serverSeq, serverTime, prevHash: '', hash: '', event: ev('HANDOFF_NOTE_ADDED', { bedId: 'B01', text: 'x' }) });
+  const item = (deviceSeq: number, state: OutboxState) => ({ deviceSeq, eventId: `o${deviceSeq}`, state, event: ev('TASK_CREATED', { bedId: 'B01', title: 'Obs' }) });
+  const now = Date.parse('2026-12-22T12:00:00Z');
+  const keys = (...a: Parameters<typeof recentActivity>) => recentActivity(...a).map((x) => x.key);
+  it('sorts confirmed changes by serverSeq whatever order and times they arrive with', () => {
+    const rows = [entry(5, '2026-12-22T11:59:00.000Z'), entry(7, '2026-12-22T08:00:00.000Z'), entry(6, '2026-12-22T10:00:00.000Z')];
+    expect(keys([], rows, board(), now, null, 3)).toEqual(['s7', 's6', 's5']);
+  });
+  it('keeps the newest up to the limit, queued and sending ones first', () => {
+    const rows = [entry(7, '2026-12-22T09:00:00.000Z'), entry(6, '2026-12-22T09:00:00.000Z')];
+    const outbox = [item(1, 'sending'), item(2, 'queued'), item(3, 'queued')];
+    expect(keys(outbox, rows, board(), now, null, 4)).toEqual(['o3', 'o2', 'o1', 's7']);
+    expect(keys(outbox, rows, board(), now, null, 2)).toEqual(['o3', 'o2']);
+  });
+  it('shows nothing from an outbox of only acked or only refused items', () => {
+    expect(keys([item(1, 'acked'), item(2, 'acked')], [], board(), now, null, 3)).toEqual([]);
+    expect(keys([item(1, 'refused'), item(2, 'refused')], [], board(), now, null, 3)).toEqual([]);
   });
 });
 
