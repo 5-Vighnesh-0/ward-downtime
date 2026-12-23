@@ -6,7 +6,8 @@ export type CardState =
   | { kind: 'empty' }
   | { kind: 'occupied'; patientId: string; label: string; pending: boolean }
   | { kind: 'conflict'; count: number }
-  | { kind: 'pendingOut'; patientId: string; label: string }; // confirmed here, but a pending change moves them out
+  | { kind: 'pendingOut'; patientId: string; label: string } // confirmed here, but a pending change moves them out
+  | { kind: 'conflictOut' }; // a confirmed conflict that a pending change empties (e.g. Keep neither)
 
 export function cardState(bedId: string, view: Board, confirmed: Board): CardState {
   const bed = view.beds[bedId];
@@ -18,6 +19,7 @@ export function cardState(bedId: string, view: Board, confirmed: Board): CardSta
     return { kind: 'occupied', patientId: bed.occupant, label, pending };
   }
   if (was?.status === 'occupied') return { kind: 'pendingOut', patientId: was.occupant, label: confirmed.patients[was.occupant]?.label ?? '' };
+  if (was?.status === 'conflict') return { kind: 'conflictOut' };
   return { kind: 'empty' };
 }
 
@@ -55,6 +57,8 @@ export function cardName(bedLabel: string, s: CardState, tasks?: TaskSummary, no
       return `${bedLabel}, conflict: ${s.count} patients${n}${t}, charge nurse must choose`;
     case 'pendingOut':
       return `${bedLabel}, ${s.label}${n}, not sent${t}: move or discharge`;
+    case 'conflictOut':
+      return `${bedLabel}, conflict${n}, not sent${t}: waiting for ward server`;
   }
 }
 
@@ -71,7 +75,7 @@ export function matches(f: Filter, s: CardState, late = false): boolean {
     case 'Conflict':
       return s.kind === 'conflict';
     case 'Pending':
-      return (s.kind === 'occupied' && s.pending) || s.kind === 'pendingOut';
+      return (s.kind === 'occupied' && s.pending) || s.kind === 'pendingOut' || s.kind === 'conflictOut';
     case 'Late':
       return late;
   }
@@ -102,7 +106,7 @@ export function groupByBay<T extends { id: string }>(beds: T[], bays: Bays | nul
   return [...groups.filter((g) => g.beds.length > 0), ...(other.length ? [{ name: 'Other beds', beds: other }] : [])];
 }
 
-/** "50% full, 6 of 12" (spec 2026-12-22 §1). Counted as the cards show it: a conflict holds the bed, and so does an unsent move or discharge. */
+/** "50% full, 6 of 12" (spec 2026-12-22 §1). Counted as the cards show it: a conflict holds the bed, and so does an unsent change that would empty it. */
 export function occupancy(view: Board, confirmed: Board = view): { occupied: number; total: number; free: number; percent: number } {
   const ids = Object.keys(view.beds);
   const occupied = ids.filter((id) => cardState(id, view, confirmed).kind !== 'empty').length;
@@ -134,6 +138,15 @@ export function relativeAge(ms: number): string {
 export function timeInBedMs(placedServerTime: string | null, now: number, clockOffsetMs: number | null): number | null {
   if (!placedServerTime) return null;
   return Math.max(0, now + (clockOffsetMs ?? 0) - Date.parse(placedServerTime));
+}
+
+/** "3 h", only when the ward server has confirmed the patient shown on the tile in this bed. `times` is serverTime by serverSeq. */
+export function inBedText(bedId: string, state: CardState, confirmed: Board, times: Record<number, string>, now: number, clockOffsetMs: number | null): string | undefined {
+  const was = confirmed.beds[bedId];
+  if (state.kind !== 'occupied' || was?.status !== 'occupied' || was.occupant !== state.patientId) return undefined;
+  const ms = timeInBedMs(times[was.placedAtSeq] ?? null, now, clockOffsetMs);
+  if (ms === null) return undefined;
+  return ms < 60_000 ? 'under 1 min' : relativeAge(ms);
 }
 
 export interface ActivityItem { key: string; bed: string | null; text: string; when: string; staffId: string }
