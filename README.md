@@ -2,15 +2,29 @@
 
 An offline-first bed board for hospital wards. When the EHR or network goes down, tablets keep working, record changes independently, and merge safely afterward. Conflicts (two patients in one bed) are never silently overwritten; a charge nurse resolves them.
 
-Recruiter demo, nothing to install: https://ward-downtime.vercel.app (synthetic data, resets nightly).
+**Recruiter demo, nothing to install: https://ward-downtime.vercel.app** (synthetic data, resets nightly).
 
 > **Synthetic data only.** This is a portfolio project. It handles no real patient information and makes no HIPAA or medical-device compliance claim.
 
+## What the board shows
+
+The top of the board sums up the ward:
+
+- **How full:** the share of beds in use, with a bar.
+- **Free beds:** tap to show only the empty ones.
+- **Needs attention:** late tasks, bed conflicts and changes not sent yet. Tap one to see those beds.
+- **Waiting for a bed:** how many patients have no bed yet.
+- **Recent activity:** the three newest changes, and who made them.
+
+Each occupied bed shows the patient's initials and name, time in bed, how many notes there are, and a task chip that turns amber when a task is late. All of this works offline.
+
+The text is set in Atkinson Hyperlegible, a Braille Institute font chosen because it is easy to read.
+
 ## Screenshots
 
-A tablet that has lost the network keeps working. The admit to bed 6 is saved on the tablet and marked Pending until the ward server confirms it. Bed 4 was admitted twice on two offline tablets, so it waits for the charge nurse.
+A tablet that has lost the network keeps working. The admit to bed 6 is saved on the tablet and marked Not sent until the ward server confirms it. Bed 4 was admitted twice on two offline tablets, so it waits for the charge nurse.
 
-![Ward board on a tablet that is offline: confirmed patients, a pending admit, a bed conflict, and task and note counts](docs/screenshots/board-offline.png)
+![Ward board on a tablet that is offline. The overview at the top shows how full the ward is, free beds, no one waiting, what needs attention and recent activity. Below it are bed tiles with confirmed patients, an admit not sent yet, a bed conflict, and task and note counts](docs/screenshots/board-offline.png)
 
 | Bed sheet: tasks and handoff notes | Charge nurse keeps one patient | Changes not yet confirmed |
 |---|---|---|
