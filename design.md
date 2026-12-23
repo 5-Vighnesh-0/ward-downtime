@@ -1174,7 +1174,7 @@ The ward map groups tiles by bay, a display-only grouping set in Admin → Hospi
 The reading order is the same at every width: how full, free beds, waiting, needs attention, recent activity.
 
 The cards:
-- How full: "50% full", "6 of 12 beds" and a bar in the accent colour. A bed in conflict counts as full. So does a bed that an unsent change would empty (a move, a discharge or "Keep neither"), until the ward server confirms it (owner, 2026-12-22).
+- How full: "50% full", "6 of 12 beds" and a bar in the accent colour. A bed in conflict counts as full. So does a bed with an unsent move or discharge, until the ward server confirms it (owner, 2026-12-22); an unsent "Keep neither" follows the same rule (review fix, 2026-12-23).
 - Free beds: toggles the Empty filter.
 - Waiting for a bed: opens Unplaced.
 - Needs attention: late tasks (Late filter), conflicts (Conflict filter) and changes not sent (Pending filter). Each shows only when its count is above 0, except that the active filter's button stays at 0 so it can be cleared.
