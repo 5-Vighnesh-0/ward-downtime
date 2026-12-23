@@ -30,9 +30,9 @@ point it at a ward's database. How it differs from the ward install: design.md Â
 4. Add the settings below in Project Settings, Environment Variables. Never commit them.
 5. Leave Vercel's system environment variables setting as it is. The build needs those variables to know it is a
    production build; without them it skips the migrations and the `wdb_app` password, and the scheduled jobs answer 404.
-   On the first production deploy (2026-12-22) the build log showed `wdb_app password set` and `migrations applied` with
-   no system-variable setting changed. That Vercel exposes them by default is NOT VERIFIED in its docs. If either line is
-   missing after step 6, look for that option in the project settings, turn it on and redeploy.
+   On the first production deploy (2026-12-22) the build log showed `wdb_app password set` and `migrations applied`.
+   That Vercel exposes them by default is NOT VERIFIED in its docs. If either line is missing after step 6, look for that
+   option in the project settings, turn it on and redeploy.
 6. Under Deployments, open the failed production deployment and choose **Redeploy**. Only a production build runs the
    migrations and sets the `wdb_app` password; until one succeeds, no deployment can reach the database. The build log
    must say `wdb_app password set` and `migrations applied`.
