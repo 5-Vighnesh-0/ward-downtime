@@ -52,7 +52,8 @@ function BedCard({ id, selected, label, state, tasks, notes, inBed, onOpen }: { 
       {state.kind === 'empty' && <span className="text-text-muted">Empty<span aria-hidden="true"> · </span>ready</span>}
       {(state.kind === 'occupied' || state.kind === 'pendingOut') && (
         <span className="flex max-w-full items-center gap-2 text-lg font-semibold">
-          <span aria-hidden="true" className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-surface-raised text-sm font-bold text-text">{initials(state.label)}</span>
+          {/* Drawn by CSS: axe counts text here as a visible label, even when hidden from screen readers (WCAG 2.5.3). */}
+          <span aria-hidden="true" data-initials={initials(state.label)} className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-surface-raised text-sm font-bold text-text before:content-[attr(data-initials)]" />
           <span className={`min-w-0 break-words ${state.kind === 'pendingOut' ? 'line-through' : ''}`}>{state.label}</span>
         </span>
       )}

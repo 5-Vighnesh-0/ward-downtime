@@ -30,7 +30,7 @@ export function Overview(p: {
   return (
     // Sized by the space left for it, not the window: the side rail and an open bed panel take up to 38rem.
     <section aria-label="Ward overview" className="@container">
-      <div className="grid grid-cols-2 gap-2 @min-[640px]:grid-cols-4 @min-[960px]:grid-cols-[1.2fr_1fr_1.4fr_1.1fr_2fr]">
+      <div className="grid grid-cols-2 gap-2 @min-[640px]:grid-cols-3 @min-[800px]:grid-cols-[1fr_1fr_1fr_2.4fr] @min-[960px]:grid-cols-[1.2fr_1fr_1.1fr_1.4fr_2fr]">
         <div className={card}>
           <p className="text-2xl font-bold tabular-nums">{p.occ.percent}% full</p>
           <p className="text-text-muted">
@@ -46,6 +46,9 @@ export function Overview(p: {
           </Button>
         </div>
         <div className={card}>
+          <Button onClick={p.onOpenUnplaced}>{copy.waiting(p.waiting)}</Button>
+        </div>
+        <div className={`${card} @min-[640px]:col-span-3 @min-[960px]:col-span-1`}>
           <h2 className="font-semibold">Needs attention</h2>
           {attention.length === 0 && <p className="text-text-muted">{copy.nothingUrgent}</p>}
           <div className="flex flex-wrap gap-2">
@@ -56,10 +59,7 @@ export function Overview(p: {
             ))}
           </div>
         </div>
-        <div className={card}>
-          <Button onClick={p.onOpenUnplaced}>{copy.waiting(p.waiting)}</Button>
-        </div>
-        <div className={`${card} col-span-full @min-[960px]:col-span-1`}>
+        <div className={`${card} col-span-full @min-[800px]:col-span-1 @min-[800px]:col-start-4 @min-[800px]:row-span-2 @min-[800px]:row-start-1 @min-[960px]:col-start-5 @min-[960px]:row-span-1`}>
           <h2 className="font-semibold">Recent activity</h2>
           {p.activity.length === 0 ? (
             <p className="text-text-muted">{copy.noActivity}</p>
