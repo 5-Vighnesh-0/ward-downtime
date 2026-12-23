@@ -56,6 +56,7 @@ export const copy = {
   goOnline: 'Go back online',
   tryDemo: 'Try the demo',
   tryAs: { nurse: 'Try as nurse', charge: 'Try as charge nurse', admin: 'Try as admin' },
+  signingInAs: { nurse: 'Signing in as nurse…', charge: 'Signing in as charge nurse…', admin: 'Signing in as admin…' },
   starting: 'Starting…',
   tryAgain: 'Try again',
   demoFailedTitle: 'The demo did not start',

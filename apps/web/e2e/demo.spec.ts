@@ -118,11 +118,17 @@ test('after the nightly reset a returning browser sets itself up again', async (
   await resetDemoWard();
   const page = await context.newPage();
   await page.goto('/');
-  // The first tap finds that the server forgot this tablet; the page reloads itself and enrols again.
-  const reloaded = page.waitForEvent('load');
-  await tryAs(page, 'nurse').click();
-  await reloaded;
-  await enter(page, 'nurse');
+  // The tap finds that the server forgot this tablet; the page reloads itself, enrols again and finishes the sign-in
+  // the visitor asked for, so one tap is enough (a second tap used to be needed).
+  let loads = 0;
+  page.on('load', () => loads++);
+  // Not the first button, so a build that ignored the tapped role and signed in with a default would fail here.
+  await tryAs(page, 'charge nurse').click();
+  await expect(page.getByRole('heading', { name: 'Beds', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'S-0902', exact: true })).toBeVisible(); // the charge nurse, as tapped
+  await expect(page.getByRole('button', { name: /^Bed 1, .*, in bed .*, confirmed$/ })).toBeVisible();
+  await page.waitForTimeout(1500); // a second recovery reload, if there were one, would happen in this time
+  expect(loads).toBe(1); // exactly one recovery reload, never a loop
   await expect(page.getByRole('button', { name: 'Bed 3, empty' })).toBeVisible(); // yesterday's change is gone
   await admit(page, 5, 'Rowan Ashby');
   await expect(page.getByRole('button', { name: confirmedBed(5, 'Rowan Ashby') })).toBeVisible();
