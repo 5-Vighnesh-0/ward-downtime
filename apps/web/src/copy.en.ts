@@ -42,6 +42,13 @@ export const copy = {
   serverBehind: 'Recovery mode: the ward server has fewer changes than this tablet (it was restored from a backup). New changes stay on this tablet until an admin replays the log in Recovery.',
   noConflicts: 'No conflicts. When two patients are placed in the same bed, they appear here for you to choose.',
   noUnplaced: 'Everyone has a bed. Patients not kept after a conflict appear here.',
+  // Board overview (spec 2026-12-22 §1)
+  lateTasks: (n: number) => `${n} late ${n === 1 ? 'task' : 'tasks'}`,
+  conflicts: (n: number) => `${n} ${n === 1 ? 'conflict' : 'conflicts'}`,
+  notSent: (n: number) => `${n} not sent`,
+  nothingUrgent: 'Nothing needs attention',
+  waiting: (n: number) => (n === 0 ? 'No one waiting' : `${n} waiting for a bed`),
+  noActivity: 'No changes yet',
   // FR-17 hosted demo
   demoLine: 'Demo · synthetic data · resets every night',
   demoIdleWarning: 'Signing out in 30 seconds because no one has used this tablet.',

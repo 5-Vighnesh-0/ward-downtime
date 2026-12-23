@@ -1,6 +1,10 @@
 /* Semantic tokens (design.md §10.7, clinical calm per spec 2026-11-18 §1.1). Every status also has an icon and text, never colour alone. */
 @import 'tailwindcss';
 
+/* Atkinson Hyperlegible (Braille Institute, SIL OFL 1.1; public/fonts/OFL.txt). Self-hosted so the board works offline. */
+@font-face { font-family: 'Atkinson Hyperlegible'; src: url('/fonts/AtkinsonHyperlegible-Regular.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Atkinson Hyperlegible'; src: url('/fonts/AtkinsonHyperlegible-Bold.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: swap; }
+
 /* Clinical calm (spec 2026-11-18 §1.1). Contrast: text on page 14.3:1, muted on page 6.7:1, border on page 3.2:1
    (WCAG 1.4.11), pending on white 7.7:1, conflict on white 6.6:1. The accent is the hospital's colour, set at run time
    by applyAccent() and always at least 4.5:1 on white. Status also has an icon and text, never colour alone. */
@@ -19,7 +23,7 @@
   --color-status-conflict: #b42318;
   --color-status-conflict-bg: #fdeceb;
   --color-status-error: #b42318;
-  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-sans: 'Atkinson Hyperlegible', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
 
 html {

@@ -16,12 +16,12 @@ const halfHourAgo = () => {
 };
 
 async function markDone(p: Page, title: string): Promise<void> {
-  await p.getByRole('button', { name: /^Bed 2, empty, 1 task/ }).click();
+  await p.getByRole('button', { name: /^Bed 2, empty, ready, 1 task/ }).click();
   await p.getByRole('button', { name: `Mark ${title} done` }).click();
   await p.keyboard.press('Escape');
 }
 
-test('a task added on one tablet shows overdue on both; two offline completions converge (FR-15)', async ({ browser }) => {
+test('a task added on one tablet shows late on both; two offline completions converge (FR-15)', async ({ browser }) => {
   const { a, b } = await twoTablets(browser);
   await a.getByRole('button', { name: 'Bed 2, empty' }).click();
   await a.getByRole('button', { name: 'Add a task' }).click();
@@ -36,17 +36,17 @@ test('a task added on one tablet shows overdue on both; two offline completions 
   await expect(a.getByText(/^Bed needs cleaning · for S-0002 · overdue since/)).toBeVisible();
   await a.keyboard.press('Escape');
 
-  const card = { name: 'Bed 2, empty, 1 task, 1 overdue' };
+  const card = { name: 'Bed 2, empty, ready, 1 task, 1 late' };
   for (const p of [a, b]) await expect(p.getByRole('button', card)).toBeVisible({ timeout: 20_000 });
 
   await a.context().setOffline(true);
   await b.context().setOffline(true);
   await markDone(a, 'Bed needs cleaning');
   await markDone(b, 'Bed needs cleaning');
-  for (const p of [a, b]) await expect(p.getByRole('button', { name: 'Bed 2, empty' })).toBeVisible();
+  for (const p of [a, b]) await expect(p.getByRole('button', { name: 'Bed 2, empty, ready', exact: true })).toBeVisible();
   await reconnect(a);
   await reconnect(b);
-  for (const p of [a, b]) await expect(p.getByRole('button', { name: 'Bed 2, empty' })).toBeVisible({ timeout: 20_000 });
+  for (const p of [a, b]) await expect(p.getByRole('button', { name: 'Bed 2, empty, ready', exact: true })).toBeVisible({ timeout: 20_000 });
   const { rows } = await owner.pool.query("SELECT count(*)::int AS n FROM events WHERE body->>'type' = 'TASK_COMPLETED'");
   expect(rows[0].n).toBe(2); // both are in the log; the second changes nothing
   await a.context().close();
@@ -64,7 +64,7 @@ test('a handoff note reaches the next tablet, is gone for the next patient, and 
   await expect(a.getByText('Family visiting after lunch')).toBeVisible();
   await a.keyboard.press('Escape');
 
-  await b.getByRole('button', { name: 'Bed 1, Rowan Ashby, 1 note, confirmed' }).click({ timeout: 20_000 }); // the card counts the note
+  await b.getByRole('button', { name: /^Bed 1, Rowan Ashby, in bed [^,]+, 1 note, confirmed$/ }).click({ timeout: 20_000 }); // the card counts the note
   await b.getByRole('group', { name: 'Show' }).getByRole('button', { name: /^Notes/ }).click();
   await expect(b.getByText('Family visiting after lunch')).toBeVisible();
   await b.getByRole('button', { name: 'Discharge' }).click();
@@ -75,7 +75,7 @@ test('a handoff note reaches the next tablet, is gone for the next patient, and 
   await b.getByRole('group', { name: 'Show' }).getByRole('button', { name: /^Notes/ }).click();
   await expect(b.getByText('No handoff notes for this bed.')).toBeVisible();
   await b.keyboard.press('Escape');
-  await expect(b.getByRole('button', { name: /^Bed 1, Mira Holt, (not sent|confirmed)/ })).toBeVisible(); // no note count for the new patient
+  await expect(b.getByRole('button', { name: /^Bed 1, Mira Holt, (not sent, not yet confirmed by ward server|in bed [^,]+, confirmed)$/ })).toBeVisible(); // no note count for the new patient
 
   const c = await (await browser.newContext()).newPage();
   await setUpTablet(c, 'clerk', 'Tablet C');

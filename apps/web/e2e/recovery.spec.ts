@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { openWdbx } from '@wdb/server/src/wdbx.ts';
-import { admit, owner, reconnect, resetDb, startApi, stopApi, tab, twoTablets } from './support.ts';
+import { admit, confirmedBed, owner, reconnect, resetDb, startApi, stopApi, tab, twoTablets } from './support.ts';
 
 test.beforeEach(async () => {
   await stopApi();
@@ -91,7 +91,7 @@ test('E2E-07 (import): an admin imports a tablet’s saved file and the changes 
   await a.getByRole('button', { name: 'Import changes' }).click();
   await expect(a.getByText('Imported. appended: 1')).toBeVisible();
   await tab(a, 'Board');
-  await expect(a.getByRole('button', { name: 'Bed 3, Ola Brandt, confirmed' })).toBeVisible({ timeout: 20_000 });
+  await expect(a.getByRole('button', { name: confirmedBed(3, 'Ola Brandt') })).toBeVisible({ timeout: 20_000 });
   const { rows } = await owner.pool.query("SELECT count(*)::int AS n FROM audit_log WHERE action = 'QUEUE_IMPORT'");
   expect(rows[0].n).toBe(1);
   await a.context().close();

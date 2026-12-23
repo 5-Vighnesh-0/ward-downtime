@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import { readEntries } from '@wdb/server/src/entries.ts';
 import { verifyChain } from '@wdb/server/src/verify-chain.ts';
 import { addDevice, addStaff, sessionCookie, signed, type TestDevice } from '@wdb/server/test/support.ts';
-import { admit, boardOf, configureBeds, owner, resetDb, setUpTablet, startApi, stopApi } from './support.ts';
+import { admit, boardOf, confirmedBed, configureBeds, owner, resetDb, setUpTablet, startApi, stopApi } from './support.ts';
 import { addToxic, removeToxic, resetToxics } from './toxiproxy.ts';
 
 const PROXY = 'http://127.0.0.1:3101'; // what tablets reach; 3100 is the server itself
@@ -55,7 +55,7 @@ test('FI-01: 3 s latency (±1 s): the change shows Pending until acknowledged, a
   await addToxic('slow', 'latency', 'downstream', { latency: 3000, jitter: 1000 });
   await admit(page, 1, 'Rowan Ashby');
   await expect(page.getByRole('button', { name: /^Bed 1, Rowan Ashby, not sent/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Bed 1, Rowan Ashby, confirmed' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('button', { name: confirmedBed(1, 'Rowan Ashby') })).toBeVisible({ timeout: 30_000 });
   expect(await count("body->>'type' = 'ADMIT'")).toBe(1);
 });
 
@@ -72,10 +72,10 @@ test('FI-02: the reply is lost after the server committed; the change is in the 
   await expect(page.getByRole('button', { name: /^Bed 1, Rowan Ashby, not sent/ })).toBeVisible();
   await removeToxic('lost'); // new connections work; the hung push still waits for its timeout
   await page.evaluate(() => dispatchEvent(new Event('online')));
-  await expect(page.getByRole('button', { name: 'Bed 1, Rowan Ashby, confirmed' })).toBeVisible({ timeout: 60_000 }); // via pull
+  await expect(page.getByRole('button', { name: confirmedBed(1, 'Rowan Ashby') })).toBeVisible({ timeout: 60_000 }); // via pull
   // Pushes go one at a time, so a later change only gets through once the hung push gives up.
   await admit(page, 2, 'Mira Holt');
-  await expect(page.getByRole('button', { name: 'Bed 2, Mira Holt, confirmed' })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('button', { name: confirmedBed(2, 'Mira Holt') })).toBeVisible({ timeout: 60_000 });
   expect(await count("body->>'type' = 'ADMIT'")).toBe(2); // the first change is in the log once
 });
 
@@ -92,8 +92,8 @@ test('FI-03: connections reset mid-stream; the tablet resumes and misses nothing
   await new Promise((r) => setTimeout(r, 3000));
   await removeToxic('reset');
   for (const p of [a, b]) await p.evaluate(() => dispatchEvent(new Event('online')));
-  await expect(a.getByRole('button', { name: 'Bed 3, Ola Brandt, confirmed' })).toBeVisible({ timeout: 40_000 });
-  await expect(a.getByRole('button', { name: 'Bed 2, Mira Holt, confirmed' })).toBeVisible();
+  await expect(a.getByRole('button', { name: confirmedBed(3, 'Ola Brandt') })).toBeVisible({ timeout: 40_000 });
+  await expect(a.getByRole('button', { name: confirmedBed(2, 'Mira Holt') })).toBeVisible();
   expect(await boardOf(a)).toEqual(await boardOf(b));
   await a.context().close();
   await b.context().close();

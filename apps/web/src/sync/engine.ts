@@ -119,6 +119,18 @@ export class SyncEngine {
     return rows.map((r) => r.event);
   }
 
+  /** serverTime of confirmed entries, by serverSeq (time in bed). Display only: never used for ordering. */
+  async serverTimes(seqs: number[]): Promise<Record<number, string>> {
+    const rows = await this.#db.events.bulkGet(seqs);
+    return Object.fromEntries(rows.flatMap((r) => (r ? [[r.serverSeq, r.serverTime]] : [])));
+  }
+
+  /** Newest confirmed ward changes, in server order (recent activity). Entries that changed nothing (invalid, noop) are left out. */
+  async recentEntries(limit: number): Promise<LedgerEntry[]> {
+    const didNothing = (e: LedgerEntry) => ['invalid', 'noop'].includes(this.#confirmed.outcomes[e.event.eventId]?.kind ?? '');
+    return this.#db.events.orderBy('serverSeq').reverse().filter((e) => !didNothing(e)).limit(limit).toArray();
+  }
+
   /** Ends the server session if reachable; the outbox stays and sends at the next sign-in. */
   async signOut(): Promise<void> {
     this.#session = null;

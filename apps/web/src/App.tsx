@@ -328,7 +328,7 @@ function Ready({ engine, branding, showBranding }: { engine: SyncEngine; brandin
         </nav>
         <div className={`min-w-0 flex-1 ${bedOpen ? 'pb-[60vh] min-[900px]:pr-[27rem] min-[900px]:pb-0' : ''}`}>
           <NoticeLine notices={sortNotices(notices)} />
-          {tab === 'board' && <BoardScreen onPanel={setBedOpen} engine={engine} bays={branding.bays} isAdmin={session.role === 'admin'} canNote={ALLOWED_ROLES.HANDOFF_NOTE_ADDED.includes(session.role)} onResolve={canResolve ? () => setTab('conflicts') : undefined} />}
+          {tab === 'board' && <BoardScreen onPanel={setBedOpen} engine={engine} bays={branding.bays} isAdmin={session.role === 'admin'} canNote={ALLOWED_ROLES.HANDOFF_NOTE_ADDED.includes(session.role)} onResolve={canResolve ? () => setTab('conflicts') : undefined} onOpenUnplaced={() => setTab('unplaced')} onOpenChanges={() => setTab('changes')} />}
           {tab === 'conflicts' && <ConflictsScreen engine={engine} />}
           {tab === 'unplaced' && <UnplacedScreen engine={engine} />}
           {tab === 'changes' && <MyChangesScreen engine={engine} isAdmin={session.role === 'admin'} />}

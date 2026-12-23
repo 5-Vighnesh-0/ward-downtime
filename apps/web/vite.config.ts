@@ -26,7 +26,7 @@ export default defineConfig({
         icons: [{ src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg}'],
+        globPatterns: ['**/*.{js,css,html,svg,woff2}'], // woff2: the font must load offline
         navigateFallbackDenylist: [/^\/api\//], // API is network only; data lives in IndexedDB
         runtimeCaching: [],
       },

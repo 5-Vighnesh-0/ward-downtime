@@ -2,9 +2,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { looksLikeIdentifier, type Bays, type Board } from '@wdb/shared';
 import { copy } from '../copy.en.ts';
+import type { LedgerEntry } from '../sync/db.ts';
 import type { SyncEngine } from '../sync/engine.ts';
-import { cardName, cardState, countLabel, FILTERS, groupByBay, matches, noteWords, notesFor, taskSummary, taskWords, type CardState, type Filter, type TaskSummary } from '../ui/bedState.ts';
+import { cardName, cardState, groupByBay, inBedText, initials, lateTaskBeds, matches, noteWords, notesFor, occupancy, recentActivity, taskSummary, taskWords, type CardState, type Filter, type TaskSummary } from '../ui/bedState.ts';
 import { Button, Field, Panel, useEngine } from '../ui/kit.tsx';
+import { Overview } from '../ui/Overview.tsx';
+
+const RECENT = 3; // changes listed in the overview
 
 const cardStyle: Record<CardState['kind'] | 'occupiedPending', string> = {
   empty: 'border-2 border-dashed border-border bg-transparent',
@@ -12,6 +16,7 @@ const cardStyle: Record<CardState['kind'] | 'occupiedPending', string> = {
   conflict: 'border-2 border-status-conflict bg-status-conflict-bg',
   occupiedPending: 'border-2 border-dashed border-status-pending bg-surface',
   pendingOut: 'border-2 border-dashed border-status-pending bg-surface',
+  conflictOut: 'border-2 border-dashed border-status-pending bg-surface',
 };
 
 /** Re-renders every 30 s, so tasks turn overdue without a tap. */
@@ -24,13 +29,13 @@ function useNow(): number {
   return now;
 }
 
-function BedCard({ id, selected, label, state, tasks, notes, onOpen }: { id: string; selected: boolean; label: string; state: CardState; tasks: TaskSummary; notes: number; onOpen: () => void }) {
-  const pending = (state.kind === 'occupied' && state.pending) || state.kind === 'pendingOut';
+function BedCard({ id, selected, label, state, tasks, notes, inBed, onOpen }: { id: string; selected: boolean; label: string; state: CardState; tasks: TaskSummary; notes: number; inBed: string | undefined; onOpen: () => void }) {
+  const pending = matches('Pending', state);
   const words = taskWords(tasks);
   const [noteWord] = noteWords(notes);
   // One wrapping meta line (spec: at most one per tile). The spaces keep visible words in the accessible name (WCAG 2.5.3).
   const metaParts: { cls: string; node: ReactNode }[] = [
-    ...words.map((w) => ({ cls: tasks.overdue ? 'font-semibold text-status-error' : 'text-text-muted', node: w })),
+    ...(state.kind === 'occupied' && inBed ? [{ cls: 'text-text-muted', node: `In bed ${inBed}` }] : []),
     ...(noteWord ? [{ cls: 'text-text-muted', node: noteWord }] : []),
     ...(pending ? [{ cls: 'font-semibold text-status-pending', node: <><span aria-hidden="true">🕓 </span>Not sent</> }] : []),
   ];
@@ -40,19 +45,23 @@ function BedCard({ id, selected, label, state, tasks, notes, onOpen }: { id: str
       id={`bed-${id}`}
       aria-current={selected ? 'true' : undefined}
       onClick={onOpen}
-      aria-label={cardName(label, state, tasks, notes)}
+      aria-label={cardName(label, state, tasks, notes, inBed)}
       className={`flex min-h-24 flex-col items-start gap-1 rounded-xl p-3 text-left ${cardStyle[state.kind === 'occupied' && pending ? 'occupiedPending' : state.kind]} ${selected ? 'ring-2 ring-accent ring-offset-2' : ''}`}
     >
       {/* The spaces keep the visible words apart in the text, so they read as part of the aria-label (WCAG 2.5.3). */}
       <span className="text-xl font-bold text-accent tabular-nums">{label}</span>{' '}
-      {state.kind === 'empty' && <span className="text-text-muted">Empty</span>}
+      {state.kind === 'empty' && <span className="text-text-muted">Empty<span aria-hidden="true"> · </span>ready</span>}
       {(state.kind === 'occupied' || state.kind === 'pendingOut') && (
-        <span className={`text-lg font-semibold ${state.kind === 'pendingOut' ? 'line-through' : ''}`}>{state.label}</span>
+        <span className="flex max-w-full items-center gap-2 text-lg font-semibold">
+          {/* Drawn by CSS: axe counts text here as a visible label, even when hidden from screen readers (WCAG 2.5.3). */}
+          <span aria-hidden="true" data-initials={initials(state.label)} className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-surface-raised text-sm font-bold text-text before:content-[attr(data-initials)]" />
+          <span className={`min-w-0 [overflow-wrap:anywhere] ${state.kind === 'pendingOut' ? 'line-through' : ''}`}>{state.label}</span>
+        </span>
       )}
-      {state.kind === 'conflict' && (
+      {(state.kind === 'conflict' || state.kind === 'conflictOut') && (
         <span className="font-semibold text-status-conflict">
           <span aria-hidden="true">⚠ </span>
-          {copy.conflictTitle(state.count)}
+          {state.kind === 'conflict' ? copy.conflictTitle(state.count) : 'Conflict'}
         </span>
       )}
       {metaParts.length > 0 && ' '}
@@ -66,11 +75,22 @@ function BedCard({ id, selected, label, state, tasks, notes, onOpen }: { id: str
           ))}
         </span>
       )}
+      {words.length > 0 && ' '}
+      {words.length > 0 && (
+        <span className={`rounded-full px-2 py-0.5 text-sm font-semibold ${tasks.overdue ? 'bg-status-pending-bg text-status-pending' : 'bg-surface-raised text-text'}`}>
+          {words.map((w, i) => (
+            <span key={w}>
+              {i > 0 && <span aria-hidden="true"> · </span>}
+              {w}
+            </span>
+          ))}
+        </span>
+      )}
     </button>
   );
 }
 
-export function BoardScreen({ engine, bays, isAdmin, canNote, onResolve, onPanel }: { onPanel?: ((open: boolean) => void) | undefined; engine: SyncEngine; bays: Bays | null; isAdmin: boolean; canNote: boolean; onResolve?: (() => void) | undefined }) {
+export function BoardScreen({ engine, bays, isAdmin, canNote, onResolve, onPanel, onOpenUnplaced, onOpenChanges }: { onPanel?: ((open: boolean) => void) | undefined; engine: SyncEngine; bays: Bays | null; isAdmin: boolean; canNote: boolean; onResolve?: (() => void) | undefined; onOpenUnplaced: () => void; onOpenChanges: () => void }) {
   const s = useEngine(engine);
   const [open, setOpen] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>('All');
@@ -78,7 +98,25 @@ export function BoardScreen({ engine, bays, isAdmin, canNote, onResolve, onPanel
   const beds = Object.entries(s.view.beds)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([id, bed]) => ({ id, label: bed.label, state: cardState(id, s.view, s.confirmed), tasks: taskSummary(s.view, id, now), notes: notesFor(s.view, id).length }));
-  const shown = beds.filter((b) => matches(filter, b.state));
+  const late = lateTaskBeds(s.view, now);
+  // Fullness counts the whole bay, so it is worked out before the filter hides beds.
+  const bayGroups = groupByBay(beds, bays)
+    .map((g) => ({
+      name: g.name,
+      full: g.beds.filter((b) => b.state.kind !== 'empty').length,
+      total: g.beds.length,
+      beds: g.beds.filter((b) => matches(filter, b.state, late.has(b.id))),
+    }))
+    .filter((g) => g.beds.length > 0);
+  const [recent, setRecent] = useState<LedgerEntry[]>([]);
+  // The confirmed board's number: the view's also counts unsent changes, so it can stay the same when one is confirmed.
+  useEffect(() => void engine.recentEntries(RECENT).then(setRecent), [engine, s.confirmed.atSeq]);
+  // Fetched for every confirmed occupant, so the time is there again as soon as an unsent move is refused.
+  const [times, setTimes] = useState<Record<number, string>>({});
+  useEffect(() => {
+    const seqs = Object.values(s.confirmed.beds).flatMap((b) => (b.status === 'occupied' ? [b.placedAtSeq] : []));
+    void engine.serverTimes(seqs).then(setTimes);
+  }, [engine, s.confirmed.atSeq]);
   // The page pads its content column while a bed is open, so notices and the last rows stay clear of the panel.
   useEffect(() => {
     onPanel?.(open !== null);
@@ -96,22 +134,29 @@ export function BoardScreen({ engine, bays, isAdmin, canNote, onResolve, onPanel
       <h1 className="sr-only">Beds</h1>
       {beds.length === 0 && <p>{copy.noBeds + (isAdmin ? ' Use Admin → Ward beds.' : '')}</p>}
       {beds.length > 0 && (
-        <div role="group" aria-label="Show beds" className="flex flex-wrap gap-2">
-          {FILTERS.filter((f) => f !== 'All').map((f) => (
-            <Button key={f} pressed={filter === f} variant={filter === f ? 'primary' : 'secondary'} onClick={() => setFilter(filter === f ? 'All' : f)}>
-              {countLabel(f, beds.filter((b) => matches(f, b.state)).length)}
-            </Button>
-          ))}
-        </div>
+        <Overview
+          occ={occupancy(s.view, s.confirmed)}
+          late={beds.reduce((n, b) => n + b.tasks.overdue, 0)}
+          conflicts={beds.filter((b) => matches('Conflict', b.state)).length}
+          notSent={beds.filter((b) => matches('Pending', b.state)).length}
+          waiting={Object.values(s.view.patients).filter((p) => p.where.kind === 'unplaced').length}
+          activity={recentActivity(s.outbox, recent, s.view, now, s.clockOffsetMs, RECENT)}
+          filter={filter}
+          onFilter={setFilter}
+          onOpenUnplaced={onOpenUnplaced}
+          onOpenChanges={onOpenChanges}
+        />
       )}
-      {beds.length > 0 && shown.length === 0 && <p role="status">No beds match this filter.</p>}
-      {groupByBay(shown, bays).map((g, i) => (
+      {beds.length > 0 && bayGroups.length === 0 && <p role="status">No beds match this filter.</p>}
+      {bayGroups.map((g, i) => (
         <section key={i} aria-labelledby={`bay-${i}`} className="flex flex-col gap-2">
-          <h2 id={`bay-${i}`} className="text-sm font-bold tracking-wider text-text-muted uppercase">{g.name}</h2>
+          <h2 id={`bay-${i}`} className="text-sm font-bold tracking-wider text-text-muted uppercase">
+            {g.name} · {g.full} of {g.total} full
+          </h2>
           <ul className="grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-2">
             {g.beds.map((b) => (
               <li key={b.id} className="grid">
-                <BedCard id={b.id} selected={open === b.id} label={b.label} state={b.state} tasks={b.tasks} notes={b.notes} onOpen={() => setOpen(b.id)} />
+                <BedCard id={b.id} selected={open === b.id} label={b.label} state={b.state} tasks={b.tasks} notes={b.notes} inBed={inBedText(b.id, b.state, s.confirmed, times, now, s.clockOffsetMs)} onOpen={() => setOpen(b.id)} />
               </li>
             ))}
           </ul>
@@ -169,6 +214,13 @@ function BedSheet(p: { engine: SyncEngine; board: Board; confirmed: Board; bedId
     return (
       <Panel title={bedLabel} onClose={p.onClose}>
         <p>{state.label}: move or discharge not sent yet. It shows as confirmed once the ward server has it.</p>
+        {extras}
+      </Panel>
+    );
+  if (state.kind === 'conflictOut')
+    return (
+      <Panel title={`${bedLabel}: conflict`} onClose={p.onClose}>
+        <p>The conflict decision or discharge is not sent yet. The bed is free once the ward server confirms it.</p>
         {extras}
       </Panel>
     );

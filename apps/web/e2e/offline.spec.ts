@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { CHROMIUM_ARGS } from '../playwright.config.ts';
 import {
-  admit, boardOf, configureBeds, owner, rename, resetDb, setUpTablet, startApi, stopApi, swReady, tab, unlock,
+  admit, boardOf, confirmedBed, configureBeds, owner, rename, resetDb, setUpTablet, startApi, stopApi, swReady, tab, unlock,
 } from './support.ts';
 
 test.beforeEach(async () => {
@@ -43,7 +43,7 @@ test('E2E-02: 5 offline changes survive closing the browser, then confirm when b
     page = ctx.pages()[0] ?? (await ctx.newPage());
     await page.goto('/');
     await unlock(page); // starts locked; the PIN is checked on the device
-    await page.getByRole('button', { name: 'My changes', exact: true }).click();
+    await tab(page, 'My changes');
     await expect(page.getByText('Pending: not yet sent')).toHaveCount(5);
     await ctx.setOffline(false);
     await expect(page.getByText('Nothing waiting. All changes from this tablet are confirmed.')).toBeVisible({ timeout: 5_000 });
@@ -100,8 +100,8 @@ test('E2E-04: ward server down; two tablets keep working; after restart both con
     await unsynced(p, 0);
   }
   // A stream that went silent when the server died is dropped after 45 s and reopened (or a 15 s poll gets there first).
-  await expect(a.getByRole('button', { name: 'Bed 2, Mira Holt, confirmed' })).toBeVisible({ timeout: 70_000 });
-  await expect(b.getByRole('button', { name: 'Bed 1, Rowan Ashby, confirmed' })).toBeVisible({ timeout: 70_000 });
+  await expect(a.getByRole('button', { name: confirmedBed(2, 'Mira Holt') })).toBeVisible({ timeout: 70_000 });
+  await expect(b.getByRole('button', { name: confirmedBed(1, 'Rowan Ashby') })).toBeVisible({ timeout: 70_000 });
   expect(await boardOf(a)).toEqual(await boardOf(b));
   await a.context().close();
   await b.context().close();
@@ -112,7 +112,7 @@ test('E2E-07: unsent changes are saved to an encrypted file that opens with the 
   await configureBeds(page, 2);
   await context.setOffline(true);
   await admit(page, 1, 'Rowan Ashby');
-  await page.getByRole('button', { name: 'My changes', exact: true }).click();
+  await tab(page, 'My changes');
   const passphrase = 'ward downtime test passphrase';
   await page.getByLabel('Passphrase (at least 12 characters)').fill(passphrase);
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Save to file' }).click()]);
