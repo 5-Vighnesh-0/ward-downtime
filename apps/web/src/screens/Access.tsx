@@ -5,7 +5,7 @@ import { copy } from '../copy.en.ts';
 import { checkOffline, saveCred } from '../sync/creds.ts';
 import type { Cred, WdbDb } from '../sync/db.ts';
 import { ApiError, demoSignIn, enroll, enrollDemo, enrollmentStatus, forgetDemoTablet, signIn, type Net } from '../sync/device.ts';
-import { Banner, Button, Field, PinPad, useFocusHeading } from '../ui/kit.tsx';
+import { Banner, Button, Field, LiveRegion, PinPad, useFocusHeading } from '../ui/kit.tsx';
 
 const isIos = () => /iPad|iPhone/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const standalone = () => matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true;
@@ -85,9 +85,30 @@ export function EnrollScreen(p: { db: WdbDb; net: Net; onApproved: () => void })
 
 export const StartingScreen = () => <Screen title={copy.starting}>{null}</Screen>;
 
+type DemoRole = 'nurse' | 'charge' | 'admin';
+const TRY_AS_KEY = 'wdb-demo-try-as';
+/** The role a visitor tapped when the recovery reload below began, so the tap still counts afterwards. Per tab. */
+const rememberTryAs = (role: DemoRole) => {
+  try {
+    sessionStorage.setItem(TRY_AS_KEY, role);
+  } catch {
+    // storage blocked (private mode): the visitor taps again, as before
+  }
+};
+const takeTryAs = (): DemoRole | null => {
+  try {
+    const r = sessionStorage.getItem(TRY_AS_KEY);
+    sessionStorage.removeItem(TRY_AS_KEY);
+    return r === 'nurse' || r === 'charge' || r === 'admin' ? r : null;
+  } catch {
+    return null;
+  }
+};
+
 /** FR-17 demo only: what to tell the visitor. After the nightly reset it reloads instead, which enrolls this tablet again. */
-async function demoFailure(db: WdbDb, e: unknown): Promise<string | undefined> {
+async function demoFailure(db: WdbDb, e: unknown, role?: DemoRole): Promise<string | undefined> {
   if (await forgetDemoTablet(db, e)) {
+    if (role) rememberTryAs(role);
     location.reload();
     return undefined;
   }
@@ -130,23 +151,31 @@ export function DemoSetupScreen(p: { db: WdbDb; net: Net; branding: Branding; on
 
 /** FR-17 demo: one tap signs in as a role, without a PIN. */
 function TryAs(p: { db: WdbDb; net: Net; onSignedIn: () => void }) {
-  const [busy, setBusy] = useState(false);
+  const [signing, setSigning] = useState<DemoRole | null>(null);
+  const busy = signing !== null;
   const [error, setError] = useState<string>();
-  const signInAs = async (role: 'nurse' | 'charge' | 'admin') => {
+  const signInAs = async (role: DemoRole, auto = false) => {
     if (busy) return; // not `disabled`, which would drop keyboard focus
-    setBusy(true);
+    setSigning(role);
     setError(undefined);
     try {
       await demoSignIn(p.db, p.net, role);
       p.onSignedIn();
     } catch (e) {
-      setError(await demoFailure(p.db, e));
+      // The automatic attempt never stores the role again, so a second recovery reload cannot repeat itself.
+      setError(await demoFailure(p.db, e, auto ? undefined : role));
     }
-    setBusy(false);
+    setSigning(null);
   };
+  // After the nightly reset the first tap reloads to enrol again (demoFailure); finish that tap's sign-in here.
+  useEffect(() => {
+    const role = takeTryAs();
+    if (role) void signInAs(role, true);
+  }, []);
   return (
     <fieldset aria-busy={busy} className={`flex flex-col gap-2 ${busy ? 'opacity-50' : ''}`}>
       <legend className="mb-2 font-semibold">{copy.tryDemo}</legend>
+      <LiveRegion message={signing ? copy.signingInAs[signing] : ''} />
       {(['nurse', 'charge', 'admin'] as const).map((role) => (
         <Button key={role} variant="primary" wide onClick={() => signInAs(role)}>
           {copy.tryAs[role]}
