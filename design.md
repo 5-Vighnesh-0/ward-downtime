@@ -1165,7 +1165,8 @@ There is no drag-and-drop anywhere (WCAG 2.5.7).
 The ward map groups tiles by bay, a display-only grouping set in Admin → Hospital (FR-16); beds in no bay sit under "Other beds", and with no bays there is one "All beds" group. Each bay heading says how full it is ("Bay A · 4 of 6 full"). A dashed outline means empty or not sent, a red outline with a tint means conflict, and a ring means the bed is open in the side panel.
 
 **Overview row** (FR-1, FR-10, FR-15). Sits above the bays. Its layout follows its own width, not the window's, because the side rail and an open bed panel take space:
-- under 640 px: two columns
+- under 240 px: one column
+- 240 to 639 px: two columns
 - 640 to 799 px: how full, free beds and waiting in one row, needs attention under them, recent activity below
 - 800 to 959 px: the same, but with recent activity on the right, beside both rows
 - from 960 px: one row
@@ -1173,15 +1174,15 @@ The ward map groups tiles by bay, a display-only grouping set in Admin → Hospi
 The reading order is the same at every width: how full, free beds, waiting, needs attention, recent activity.
 
 The cards:
-- How full: "50% full", "6 of 12 beds" and a bar in the accent colour. A bed in conflict counts as full. So does a bed with an unsent move or discharge, until the ward server confirms it (owner, 2026-12-22).
+- How full: "50% full", "6 of 12 beds" and a bar in the accent colour. A bed in conflict counts as full. So does a bed that an unsent change would empty (a move, a discharge or "Keep neither"), until the ward server confirms it (owner, 2026-12-22).
 - Free beds: toggles the Empty filter.
 - Waiting for a bed: opens Unplaced.
 - Needs attention: late tasks (Late filter), conflicts (Conflict filter) and changes not sent (Pending filter). Each shows only when its count is above 0, except that the active filter's button stays at 0 so it can be cleared.
-- Recent activity: the 3 newest changes, unsent ones first, then confirmed ones by `serverSeq`, never by time. Refused changes are left out. The button is labelled "My changes", not "See all", because that screen lists only this tablet's changes (owner, 2026-12-22).
+- Recent activity: the 3 newest changes, unsent ones first, then confirmed ones by `serverSeq`, never by time. Refused changes, and changes that did not apply (invalid or no effect), are left out. The button is labelled "My changes", not "See all", because that screen lists only this tablet's changes (owner, 2026-12-22).
 
 Filters are Empty, Conflict, Pending and Late; there is no Occupied filter. One is active at a time, and tapping it again clears it.
 
-**Tile contents.** An occupied tile has a large bed number (`text-xl`), an initials circle (hidden from screen readers) and the patient label, one meta line ("In bed 3 h", "2 notes"), and a chip for open tasks ("2 tasks · 1 late", amber when any is late). An empty tile says "Empty · ready". Time in bed comes from the server time of the confirmed change that put the patient there, corrected by the clock offset (SEC-28). It is display only, and is not shown until that change is confirmed.
+**Tile contents.** An occupied tile has a large bed number (`text-xl`), an initials circle (hidden from screen readers) and the patient label, one meta line ("In bed 3 h", "2 notes"), and a chip for open tasks ("2 tasks · 1 late", amber when any is late). An empty tile says "Empty · ready". Time in bed comes from the server time of the confirmed change that put the patient there, corrected by the clock offset (SEC-28). It is display only, and is not shown until that change is confirmed. Below a minute it says "In bed under 1 min".
 
 The accessible name contains the tile's visible words, in the order shown, as one unbroken run (WCAG 2.5.3): bed, name, time in bed, notes, "not sent", tasks. Words that are not on the tile come after that run, so a confirmed occupied bed always ends in "confirmed": "Bed 4, Rowan Ashby, in bed 3 h, 1 note, 2 tasks, 1 late, confirmed". The table shows names without notes or tasks.
 
@@ -1192,8 +1193,9 @@ The accessible name contains the tile's visible words, in the order shown, as on
 | Occupied, not sent | Dashed border + clock icon + "Not sent" | "Bed 4, Rowan Ashby, not sent, not yet confirmed by ward server" |
 | Conflict | Red outline and tint, warning triangle, "Conflict: 2 patients" | "Bed 4, conflict: 2 patients, charge nurse must choose" |
 | Discharge/transfer out not sent | Strike-through label + "Not sent" | "Bed 4, Rowan Ashby, not sent: move or discharge" |
+| Conflict emptied by an unsent change (e.g. "Keep neither") | Dashed amber border, warning triangle, "Conflict" + "Not sent" | "Bed 4, conflict, not sent: waiting for ward server" |
 
-**Bed panel.** Tapping a tile opens a side panel; below 900 px it is a bottom sheet. Tabs: Tasks and "Notes · N". The add forms ("Add a task", "Add a note") stay closed until tapped.
+**Bed panel.** Tapping a tile opens a side panel; below 900 px it is a bottom sheet. Tabs: Tasks and "Notes · N". The add forms ("Add a task", "Add a note") stay closed until tapped. For a conflict emptied by an unsent change, the panel says the bed is free once the ward server confirms it.
 
 ### 10.5 Accessibility (WCAG 2.2 AA) and glove-friendly touch
 

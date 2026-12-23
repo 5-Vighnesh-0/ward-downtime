@@ -1,5 +1,7 @@
 # Board Overview and Richer Bed Tiles Implementation Plan
 
+> **Overridden in part:** the spec's owner decisions and the later review fixes override this plan where they differ.
+
 > **For agentic workers:** run in stages: **Stage 1** programmers P1, P2, P3 in parallel (separate files), **Stage 2** testers T1, T2, **Stage 3** five reviewers R1–R5 (read-only), **Stage 4** fixes, final checks, PR. Steps use checkbox (`- [ ]`) syntax. Spec: `docs/superpowers/specs/2026-12-22-board-overview-design.md`.
 
 **Goal:** the Board screen gets an overview row (how full, free beds, needs attention, waiting, recent activity), richer bed tiles (initials, time in bed, notes, task chip) and the Atkinson Hyperlegible font, with no server or sync change.
@@ -408,7 +410,7 @@ export function Overview(p: {
   and `--font-sans: 'Atkinson Hyperlegible', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;`
 - [ ] **Step 3: `vite.config.ts`** — `globPatterns: ['**/*.{js,css,html,svg,woff2}']` so the service worker precaches the fonts (offline).
 - [ ] **Step 4: `design.md`** — §10: board overview row, tile contents, font choice and licence, filters (Empty, Conflict, Pending, Late; Occupied removed). Plain, short.
-- [ ] **Step 4b: Follow-ups left from the Vercel demo (FR-17):** in `README.md` add one line under the intro: the recruiter demo is live at https://ward-downtime.vercel.app (synthetic data, resets nightly). In `docs/runbooks/RB-DEMO.md` setup step 5, replace the "Enable access to System Environment Variables" instruction: current Vercel projects expose system variables by default; confirm instead that the production build log shows `wdb_app password set` and `migrations applied` (seen on the first deploy, 2026-12-22). Add both files to this task's commit.
+- [ ] **Step 4b: Follow-ups left from the Vercel demo (FR-17):** in `README.md` add one line under the intro: the recruiter demo is live at https://ward-downtime.vercel.app (synthetic data, resets nightly). In `docs/runbooks/RB-DEMO.md` setup step 5, replace the "Enable access to System Environment Variables" instruction: current Vercel projects expose system variables by default (NOT VERIFIED in Vercel's docs); confirm instead that the production build log shows `wdb_app password set` and `migrations applied` (seen on the first deploy, 2026-12-22). Add both files to this task's commit.
 - [ ] **Step 5:** `pnpm --filter @wdb/web build` and check `dist/sw.js` lists both font files; `pnpm lint`; `pnpm check:synthetic`. **Commit:** `git add apps/web/public/fonts apps/web/src/styles/tokens.css apps/web/vite.config.ts design.md README.md docs/runbooks/RB-DEMO.md && git commit -m "feat(web): Atkinson Hyperlegible, self-hosted and precached; demo link and RB-DEMO fix (FR-16, FR-17, NFR-A11y)"`
 
 ---
