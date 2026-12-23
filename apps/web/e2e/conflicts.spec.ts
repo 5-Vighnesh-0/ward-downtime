@@ -1,6 +1,6 @@
 // prd.md §7 acceptance 1 (E2E-01, both reconnect orders) and 5 (E2E-05), design.md §12.8; FR-5 to FR-8.
 import { expect, test } from '@playwright/test';
-import { admit, boardOf, owner, reconnect, resetDb, serverBoard, startApi, stopApi, tab, twoTablets } from './support.ts';
+import { admit, boardOf, confirmedBed, owner, reconnect, resetDb, serverBoard, startApi, stopApi, tab, twoTablets } from './support.ts';
 
 test.beforeEach(async () => {
   await stopApi();
@@ -31,7 +31,7 @@ for (const order of ['A first', 'B first'] as const) {
     await expect(a.getByText(/^No conflicts\./)).toBeVisible();
 
     await a.getByRole('button', { name: 'Board', exact: true }).click();
-    for (const p of [a, b]) await expect(p.getByRole('button', { name: 'Bed 4, Imani Calloway, confirmed' })).toBeVisible({ timeout: 20_000 });
+    for (const p of [a, b]) await expect(p.getByRole('button', { name: confirmedBed(4, 'Imani Calloway') })).toBeVisible({ timeout: 20_000 });
     expect(await boardOf(a)).toEqual(await boardOf(b));
 
     // The losing admit stays in the log, marked rejected (FR-8), and the patient waits in Unplaced.
@@ -50,7 +50,7 @@ for (const order of ['A first', 'B first'] as const) {
     await b.getByRole('button', { name: 'Admit Rowan Ashby to Bed 2' }).click();
     await expect(b.getByText(/^Everyone has a bed\./)).toBeVisible();
     await b.getByRole('button', { name: 'Board', exact: true }).click();
-    await expect(a.getByRole('button', { name: 'Bed 2, Rowan Ashby, confirmed' })).toBeVisible({ timeout: 20_000 });
+    await expect(a.getByRole('button', { name: confirmedBed(2, 'Rowan Ashby') })).toBeVisible({ timeout: 20_000 });
     await a.context().close();
     await b.context().close();
   });
@@ -59,11 +59,11 @@ for (const order of ['A first', 'B first'] as const) {
 test('E2E-05: two tablets discharge the same patient offline; the second is harmless (acceptance 5)', async ({ browser }) => {
   const { a, b } = await twoTablets(browser);
   await admit(a, 1, 'Rowan Ashby');
-  await expect(b.getByRole('button', { name: 'Bed 1, Rowan Ashby, confirmed' })).toBeVisible({ timeout: 20_000 });
+  await expect(b.getByRole('button', { name: confirmedBed(1, 'Rowan Ashby') })).toBeVisible({ timeout: 20_000 });
   await a.context().setOffline(true);
   await b.context().setOffline(true);
   for (const p of [a, b]) {
-    await p.getByRole('button', { name: 'Bed 1, Rowan Ashby, confirmed' }).click();
+    await p.getByRole('button', { name: confirmedBed(1, 'Rowan Ashby') }).click();
     await p.getByRole('button', { name: 'Discharge' }).click();
     await p.getByRole('dialog').getByRole('button', { name: 'Discharge' }).click();
     await expect(p.getByRole('button', { name: /^Bed 1, Rowan Ashby, not sent: move or discharge$/ })).toBeVisible();
