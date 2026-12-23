@@ -28,12 +28,14 @@ point it at a ward's database. How it differs from the ward install: design.md Â
    Neon creates Postgres 18 (18.7 at the test deploy); the ward and CI use 16. The server tests also passed on Postgres
    18.6 on 2026-12-22 (commit `aa6a54e`).
 4. Add the settings below in Project Settings, Environment Variables. Never commit them.
-5. Leave Vercel's system environment variables alone: current projects expose them by default. The build needs them to
-   know it is a production build; without them it skips the migrations and the `wdb_app` password, and the scheduled
-   jobs answer 404. Step 6 checks this; if its log lines are missing, look for that option in the project settings.
+5. Leave Vercel's system environment variables setting as it is. The build needs those variables to know it is a
+   production build; without them it skips the migrations and the `wdb_app` password, and the scheduled jobs answer 404.
+   On the first production deploy (2026-12-22) the build log showed `wdb_app password set` and `migrations applied` with
+   no system-variable setting changed. That Vercel exposes them by default is NOT VERIFIED in its docs. If either line is
+   missing after step 6, look for that option in the project settings, turn it on and redeploy.
 6. Under Deployments, open the failed production deployment and choose **Redeploy**. Only a production build runs the
    migrations and sets the `wdb_app` password; until one succeeds, no deployment can reach the database. The build log
-   must say `wdb_app password set` and `migrations applied` (both seen on the first deploy, 2026-12-22).
+   must say `wdb_app password set` and `migrations applied`.
 7. Load the demo data once (next section), then run the live check.
 
 | Setting | Set by | Value |
