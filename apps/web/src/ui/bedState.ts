@@ -120,10 +120,11 @@ export function lateTaskBeds(view: Board, now: number): Set<string> {
 }
 
 const words = (label: string) => label.trim().split(/\s+/).filter(Boolean);
-export const initials = (label: string): string => words(label).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('');
+const firstLetter = (word: string) => ([...word][0] ?? '').toUpperCase(); // whole character: word[0] cuts an emoji in half
+export const initials = (label: string): string => words(label).slice(0, 2).map(firstLetter).join('');
 export const shortName = (label: string): string => {
   const [first, second] = words(label);
-  return second ? `${first} ${second[0]?.toUpperCase()}.` : (first ?? '');
+  return second ? `${first} ${firstLetter(second)}.` : (first ?? '');
 };
 
 /** "25 min", "3 h", "2 d": display only. */
@@ -175,7 +176,8 @@ export function activityLine(e: AnyEvent, view: Board): { bed: string | null; te
       return { bed: bed(e.payload.bedId), text: `${who(e.payload.patientId)} discharged` };
     case 'RENAME': {
       const where = view.patients[e.payload.patientId]?.where;
-      return { bed: where?.kind === 'bed' ? bed(where.bedId) : null, text: `renamed to ${shortName(e.payload.label)}` };
+      const text = `renamed to ${shortName(e.payload.label)}`;
+      return where?.kind === 'bed' ? { bed: bed(where.bedId), text } : { bed: null, text: `patient ${text}` };
     }
     case 'TASK_CREATED':
       return { bed: bed(e.payload.bedId), text: 'task added' };

@@ -214,6 +214,10 @@ describe('initials and shortName', () => {
     expect(shortName('Maxine Wilkinson')).toBe('Maxine W.');
     expect(shortName('Rowan')).toBe('Rowan');
   });
+  it('never cuts a character in half', () => {
+    expect(initials('🦊 Rowan')).toBe('🦊R');
+    expect(shortName('Rowan 🦊fox')).toBe('Rowan 🦊.');
+  });
 });
 
 describe('relativeAge and timeInBedMs', () => {
@@ -282,6 +286,11 @@ describe('activityLine', () => {
     expect(activityLine(ev('HANDOFF_NOTE_ADDED', { bedId: 'B01', text: 'x' }), v)).toEqual({ bed: 'Bed 1', text: 'note added' });
     expect(activityLine(ev('RESOLVE_CONFLICT', { conflictId: 'C-1', keep: 'NONE', candidatesSeen: [] }), v)).toEqual({ bed: null, text: 'conflict resolved' });
     expect(activityLine(ev('WARD_CONFIGURED', { beds: [] }), v)).toEqual({ bed: null, text: 'ward beds set up' });
+  });
+  it('says who was renamed when the patient has no bed', () => {
+    const v = board();
+    v.patients['T-M7Q-0001'] = { label: 'Una Unwin', where: { kind: 'unplaced' } };
+    expect(activityLine(ev('RENAME', { patientId: 'T-M7Q-0001', label: 'Una Unwin' }), v)).toEqual({ bed: null, text: 'patient renamed to Una U.' });
   });
   it('shows the ID of a bed this tablet does not know', () => {
     const v = board();
