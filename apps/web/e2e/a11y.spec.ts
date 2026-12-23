@@ -1,7 +1,7 @@
 // A11Y-01 axe on every screen, A11Y-02 keyboard-only E2E-01, and the board filters (design.md §10.2, §10.5, §12.8).
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { admit, configureBeds, reconnect, resetDb, setUpTablet, staffMenu, startApi, stopApi, tab, twoTablets } from './support.ts';
+import { admit, configureBeds, confirmedBed, reconnect, resetDb, setUpTablet, staffMenu, startApi, stopApi, tab, twoTablets } from './support.ts';
 
 test.beforeEach(async () => {
   await stopApi();
@@ -138,7 +138,7 @@ test('A11Y-02: E2E-01 by keyboard only: two offline admits become a conflict and
   await a.locator('body').focus(); // the side rail now comes before the screen, so start again from the top
   await tabTo(a, /Board$/); // the rail button's text starts with its icon
   await a.keyboard.press('Enter');
-  for (const p of [a, b]) await expect(p.getByRole('button', { name: 'Bed 4, Imani Calloway, confirmed' })).toBeVisible({ timeout: 20_000 });
+  for (const p of [a, b]) await expect(p.getByRole('button', { name: confirmedBed(4, 'Imani Calloway') })).toBeVisible({ timeout: 20_000 });
   await a.context().close();
   await b.context().close();
 });
@@ -148,7 +148,7 @@ test('board filters show only the matching beds, with counts, and axe passes wit
   await configureBeds(page, 3);
   await admit(page, 1, 'Rowan Ashby');
   const overview = page.getByRole('region', { name: 'Ward overview' });
-  await expect(page.getByRole('button', { name: 'Bed 1, Rowan Ashby, confirmed' })).toBeVisible();
+  await expect(page.getByRole('button', { name: confirmedBed(1, 'Rowan Ashby') })).toBeVisible();
   await overview.getByRole('button', { name: '2 free beds', exact: true }).click();
   await expect(overview.getByRole('button', { name: '2 free beds', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('button', { name: /^Bed 1,/ })).toHaveCount(0);

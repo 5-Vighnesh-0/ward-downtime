@@ -1,7 +1,7 @@
 // The recruiter demo as a visitor sees it (FR-17, SEC-33), against the Vercel entry in demo mode.
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { admit, owner, resetDb, resetDemoWard, serverBoard, staffMenu, startDemo, stopApi, swReady, tab } from './support.ts';
+import { admit, confirmedBed, owner, resetDb, resetDemoWard, serverBoard, staffMenu, startDemo, stopApi, swReady, tab } from './support.ts';
 
 test.beforeEach(startDemo);
 test.afterAll(async () => {
@@ -16,7 +16,7 @@ const tryAs = (page: Page, role: TryAs) => page.getByRole('button', { name: `Try
 async function enter(page: Page, role: TryAs): Promise<void> {
   await tryAs(page, role).click();
   await expect(page.getByRole('heading', { name: 'Beds', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Bed 1, .*, confirmed, in bed / })).toBeVisible(); // the ward's log has arrived
+  await expect(page.getByRole('button', { name: /^Bed 1, .*, in bed .*, confirmed$/ })).toBeVisible(); // the ward's log has arrived
 }
 
 /** Records if the page ever shows one of these texts, even for a moment. Call before the first page.goto. */
@@ -69,7 +69,7 @@ test('Go offline: changes stay on each side of the switch until the tablet is ba
   await expect(a.getByText('Offline · 1 not sent')).toBeVisible();
 
   await admit(b, 5, 'Rowan Ashby');
-  await expect(b.getByRole('button', { name: 'Bed 5, Rowan Ashby, confirmed' })).toBeVisible();
+  await expect(b.getByRole('button', { name: confirmedBed(5, 'Rowan Ashby') })).toBeVisible();
   await a.waitForTimeout(1500); // several stream polls: long enough for either change to cross if it could
   await expect(b.getByRole('button', { name: 'Bed 3, empty' })).toBeVisible();
   await expect(a.getByRole('button', { name: 'Bed 5, empty' })).toBeVisible();
@@ -79,7 +79,7 @@ test('Go offline: changes stay on each side of the switch until the tablet is ba
   await a.getByRole('button', { name: 'Go back online' }).click();
   await expect(a.getByText('Online · all sent')).toBeVisible({ timeout: 20_000 });
   for (const page of [a, b])
-    for (const card of ['Bed 3, Imani Calloway, confirmed', 'Bed 5, Rowan Ashby, confirmed'])
+    for (const card of [confirmedBed(3, 'Imani Calloway'), confirmedBed(5, 'Rowan Ashby')])
       await expect(page.getByRole('button', { name: card })).toBeVisible({ timeout: 20_000 });
   await a.context().close();
   await b.context().close();
@@ -112,7 +112,7 @@ test('after the nightly reset a returning browser sets itself up again', async (
   await before.goto('/');
   await enter(before, 'nurse');
   await admit(before, 3, 'Imani Calloway');
-  await expect(before.getByRole('button', { name: 'Bed 3, Imani Calloway, confirmed' })).toBeVisible();
+  await expect(before.getByRole('button', { name: confirmedBed(3, 'Imani Calloway') })).toBeVisible();
   await before.close();
 
   await resetDemoWard();
@@ -125,7 +125,7 @@ test('after the nightly reset a returning browser sets itself up again', async (
   await enter(page, 'nurse');
   await expect(page.getByRole('button', { name: 'Bed 3, empty' })).toBeVisible(); // yesterday's change is gone
   await admit(page, 5, 'Rowan Ashby');
-  await expect(page.getByRole('button', { name: 'Bed 5, Rowan Ashby, confirmed' })).toBeVisible();
+  await expect(page.getByRole('button', { name: confirmedBed(5, 'Rowan Ashby') })).toBeVisible();
 });
 
 test('reloading while signed in shows the Try-as buttons, never a PIN lock, and keeps unsent changes', async ({ page }) => {
@@ -147,7 +147,7 @@ test('reloading while signed in shows the Try-as buttons, never a PIN lock, and 
   expect((await serverBoard()).beds.B03?.status).toBe('empty');
   await page.context().setOffline(false);
   await enter(page, 'nurse');
-  await expect(page.getByRole('button', { name: 'Bed 3, Imani Calloway, confirmed' })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole('button', { name: confirmedBed(3, 'Imani Calloway') })).toBeVisible({ timeout: 20_000 });
 });
 
 /** The demo line and the switch stay in view, also after scrolling to the end of the screen. */

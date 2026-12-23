@@ -66,7 +66,7 @@ test('README screenshots', async ({ browser, browserName }) => {
   // Tablet B goes offline again and admits into bed 6: pending until the server confirms it.
   await b.context().setOffline(true);
   await admit(b, 6, 'Sana Iqbal');
-  await expect(b.getByRole('button', { name: /^Bed 2, Imani Calloway, 2 tasks, 1 late, 1 note, confirmed, in bed / })).toBeVisible();
+  await expect(b.getByRole('button', { name: /^Bed 2, Imani Calloway, in bed [^,]+, 1 note, 2 tasks, 1 late, confirmed$/ })).toBeVisible();
   await pageShot(b, 'board-offline');
 
   await b.setViewportSize({ width: 1180, height: 760 }); // the side panel fills the viewport height

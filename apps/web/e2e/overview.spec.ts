@@ -1,6 +1,7 @@
 // The board's overview row, tile details and font (spec 2026-12-22 §1, §2, §4, §5; FR-1, FR-10, FR-15, NFR-A11y).
-import { expect, test, type Locator, type Page } from '@playwright/test';
-import { admit, configureBeds, reconnect, resetDb, setUpTablet, startApi, stopApi, swReady, tab, twoTablets, unlock } from './support.ts';
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
+import { admit, configureBeds, confirmedBed, reconnect, rename, resetDb, setUpTablet, startApi, stopApi, swReady, tab, twoTablets, unlock } from './support.ts';
 
 test.beforeEach(async () => {
   await stopApi();
@@ -21,6 +22,42 @@ const halfHourAgo = () => {
   const t = new Date(Date.now() - 30 * 60_000);
   return t.getDate() === new Date().getDate() ? t.toTimeString().slice(0, 5) : '00:00';
 };
+
+/** Adds a task that is already late, and optionally a handoff note, through the bed's panel. */
+async function lateTask(page: Page, bed: number, note?: string): Promise<void> {
+  await page.getByRole('button', { name: new RegExp(`^Bed ${bed}, `) }).click();
+  if (note) {
+    await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: /^Notes/ }).click();
+    await page.getByRole('button', { name: 'Add a note' }).click();
+    await page.getByLabel('New handoff note').fill(note);
+    await page.getByRole('button', { name: 'Add note' }).click();
+    await expect(page.getByText(note)).toBeVisible();
+    await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: /^Tasks/ }).click();
+  }
+  await page.getByRole('button', { name: 'Add a task' }).click();
+  await page.getByLabel('New task').fill('Bed needs cleaning');
+  await page.getByLabel('Due at (optional)').fill(halfHourAgo());
+  await page.getByRole('button', { name: 'Add task' }).click();
+  await expect(page.getByText(/^Bed needs cleaning · overdue since/)).toBeVisible();
+  await page.keyboard.press('Escape');
+}
+
+/** Tablet A offline with everything that needs attention: bed 1 not sent, bed 2 with a late task, bed 4 in conflict. */
+async function attentionBoard(browser: Browser) {
+  const { a, b } = await twoTablets(browser);
+  await lateTask(a, 2);
+  await a.context().setOffline(true);
+  await b.context().setOffline(true);
+  await admit(a, 4, 'Imani Calloway');
+  await admit(b, 4, 'Rowan Ashby');
+  await reconnect(a);
+  await reconnect(b);
+  await expect(button(a, '1 conflict')).toBeVisible({ timeout: 20_000 });
+  await a.context().setOffline(true);
+  await admit(a, 1, 'Mira Holt');
+  for (const name of ['1 late task', '1 conflict', '1 not sent']) await expect(button(a, name)).toBeVisible();
+  return { a, b };
+}
 
 /** Turns a filter on, checks it leaves exactly these tiles, then taps it again and checks every tile is back. */
 async function expectFilter(page: Page, name: string, only: RegExp[], all: number): Promise<void> {
@@ -60,24 +97,7 @@ test('"free beds" filters the empty beds, looks different while on, and clears o
 });
 
 test('late tasks, conflict and not sent each filter their beds; "waiting for a bed" opens Unplaced (FR-1, FR-10, FR-15)', async ({ browser }) => {
-  const { a, b } = await twoTablets(browser);
-  await a.getByRole('button', { name: 'Bed 2, empty' }).click();
-  await a.getByRole('button', { name: 'Add a task' }).click();
-  await a.getByLabel('New task').fill('Bed needs cleaning');
-  await a.getByLabel('Due at (optional)').fill(halfHourAgo());
-  await a.getByRole('button', { name: 'Add task' }).click();
-  await a.keyboard.press('Escape');
-
-  await a.context().setOffline(true);
-  await b.context().setOffline(true);
-  await admit(a, 4, 'Imani Calloway');
-  await admit(b, 4, 'Rowan Ashby');
-  await reconnect(a);
-  await reconnect(b);
-  await expect(button(a, '1 conflict')).toBeVisible({ timeout: 20_000 });
-  await a.context().setOffline(true);
-  await admit(a, 1, 'Mira Holt');
-
+  const { a, b } = await attentionBoard(browser);
   await expectFilter(a, '1 late task', [/^Bed 2\b/], 4);
   await expectFilter(a, '1 conflict', [/^Bed 4\b/], 4);
   await expectFilter(a, '1 not sent', [/^Bed 1\b/], 4);
@@ -101,14 +121,57 @@ test('late tasks, conflict and not sent each filter their beds; "waiting for a b
   await b.context().close();
 });
 
+test('on a landscape tablet with everything needing attention, the first row of beds is fully in view (FR-1)', async ({ browser }) => {
+  const { a, b } = await attentionBoard(browser);
+  await a.setViewportSize({ width: 1180, height: 820 }); // iPad Air
+  await expect(a.getByText(/^Working offline\./)).toBeVisible(); // the notice takes room too
+  await a.evaluate(() => scrollTo(0, 0));
+  for (const tile of await tiles(a).all()) await expect(tile).toBeInViewport({ ratio: 1 }); // 4 beds: one row
+  const tops = await tiles(a).evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
+  expect(new Set(tops).size, 'rows of beds').toBe(1);
+  await a.context().close();
+  await b.context().close();
+});
+
+test('A11Y-01: axe passes on tiles that combine notes, late tasks and Not sent (FR-10, FR-15, NFR-A11y)', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'the DOM is the same in every browser; one engine is enough for axe');
+  await setUpTablet(page);
+  await configureBeds(page, 4);
+  await admit(page, 1, 'Rowan Ashby');
+  await admit(page, 4, 'Imani Calloway');
+  for (const bed of [1, 2, 3, 4]) await lateTask(page, bed, `Note for bed ${bed}`);
+  await admit(page, 3, 'Ola Brandt'); // the note was written while bed 3 was empty, so it shows again once the bed is emptied
+  await expect(page.getByText(/· all sent$/)).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole('button', { name: /^Bed 3, Ola Brandt, in bed [^,]+, 1 task, 1 late, confirmed$/ })).toBeVisible();
+
+  await page.context().setOffline(true);
+  await page.getByRole('button', { name: /^Bed 3, / }).click();
+  await page.getByRole('button', { name: 'Discharge' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Discharge' }).click();
+  await rename(page, 4, 'Imani Calloway', 'Imani C');
+  for (const name of [
+    /^Bed 1, Rowan Ashby, in bed [^,]+, 1 note, 1 task, 1 late, confirmed$/,
+    /^Bed 2, empty, ready, 1 note, 1 task, 1 late$/,
+    /^Bed 3, Ola Brandt, 1 note, not sent, 1 task, 1 late: move or discharge$/,
+    /^Bed 4, Imani C, in bed [^,]+, 1 note, not sent, 1 task, 1 late, not yet confirmed by ward server$/,
+  ])
+    await expect(page.getByRole('button', { name })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+  const bad = r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
+  expect(bad).toEqual([]);
+});
+
 test('recent activity shows a new admit at the top, "Not sent" while offline, and opens My changes; tiles show initials and time in bed (FR-1, FR-10)', async ({ browser }) => {
   const { a, b } = await twoTablets(browser);
   await admit(a, 1, 'Rowan Ashby');
   for (const p of [a, b]) await expect(activity(p).first()).toHaveText(/^Bed 1 · Rowan A\. admitted · just now · S-\d{4}$/);
 
-  const tile = a.getByRole('button', { name: /^Bed 1, Rowan Ashby, confirmed, in bed / });
+  const tile = a.getByRole('button', { name: confirmedBed(1, 'Rowan Ashby') });
   await expect(tile).toBeVisible();
-  await expect(tile.getByText('RA', { exact: true })).toBeVisible();
+  // Drawn by CSS, so they are not part of the tile's text.
+  expect(await tile.locator('[data-initials]').evaluate((el) => getComputedStyle(el, '::before').content)).toBe('"RA"');
   await expect(tile.getByText(/^In bed (just now|\d+ min)$/)).toBeVisible();
 
   await a.context().setOffline(true);
@@ -128,10 +191,10 @@ test('a bed with an unsent discharge counts as full until the ward server confir
   await setUpTablet(page);
   await configureBeds(page, 2);
   await admit(page, 1, 'Rowan Ashby');
-  await expect(page.getByRole('button', { name: 'Bed 1, Rowan Ashby, confirmed' })).toBeVisible();
+  await expect(page.getByRole('button', { name: confirmedBed(1, 'Rowan Ashby') })).toBeVisible();
 
   await page.context().setOffline(true);
-  await page.getByRole('button', { name: 'Bed 1, Rowan Ashby, confirmed' }).click();
+  await page.getByRole('button', { name: confirmedBed(1, 'Rowan Ashby') }).click();
   await page.getByRole('button', { name: 'Discharge' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Discharge' }).click();
   await expect(page.getByRole('button', { name: 'Bed 1, Rowan Ashby, not sent: move or discharge' })).toBeVisible();
