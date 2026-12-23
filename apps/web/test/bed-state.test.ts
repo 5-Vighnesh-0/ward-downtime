@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { emptyBoard, replay, type AnyEvent, type Board } from '@wdb/shared';
 import type { OutboxState } from '../src/sync/db.ts';
 import {
-  activityLine, cardName, cardState, FILTERS, groupByBay, initials, lateTaskBeds, matches, notesFor, occupancy, recentActivity, relativeAge, shortName,
-  taskSummary, timeInBedMs, type CardState,
+  activityLine, cardName, cardState, FILTERS, groupByBay, initials, lateTaskBeds, matches, notesFor, noteWords, occupancy, recentActivity, relativeAge, shortName,
+  taskSummary, taskWords, timeInBedMs, type CardState,
 } from '../src/ui/bedState.ts';
 
 let n = 0;
@@ -40,39 +40,46 @@ describe('cardState', () => {
 });
 
 describe('cardName', () => {
-  it('says the status in words, never by colour alone', () => {
-    expect(cardName('Bed 4', { kind: 'empty' })).toBe('Bed 4, empty, ready');
-    expect(cardName('Bed 4', { kind: 'occupied', patientId: 'T-K3P-0001', label: 'Rowan Ashby', pending: false })).toBe('Bed 4, Rowan Ashby, confirmed');
-    expect(cardName('Bed 4', { kind: 'occupied', patientId: 'T-K3P-0001', label: 'Rowan Ashby', pending: true })).toBe('Bed 4, Rowan Ashby, not sent, not yet confirmed by ward server');
-    expect(cardName('Bed 4', { kind: 'conflict', count: 2 })).toBe('Bed 4, conflict: 2 patients, charge nurse must choose');
-    expect(cardName('Bed 4', { kind: 'pendingOut', patientId: 'T-K3P-0001', label: 'Rowan Ashby' })).toBe('Bed 4, Rowan Ashby, not sent: move or discharge');
+  const who = { patientId: 'T-K3P-0001', label: 'Rowan Ashby' };
+  const states: Record<string, CardState> = {
+    empty: { kind: 'empty' },
+    confirmed: { kind: 'occupied', ...who, pending: false },
+    pending: { kind: 'occupied', ...who, pending: true },
+    conflict: { kind: 'conflict', count: 2 },
+    pendingOut: { kind: 'pendingOut', ...who },
+  };
+  const tasks = { open: 2, overdue: 1 };
+
+  // [state, bare name, name with 2 tasks (1 late), 1 note and 3 h in bed]
+  it.each([
+    ['empty', 'Bed 4, empty, ready', 'Bed 4, empty, ready, 1 note, 2 tasks, 1 late'],
+    ['confirmed', 'Bed 4, Rowan Ashby, confirmed', 'Bed 4, Rowan Ashby, in bed 3 h, 1 note, 2 tasks, 1 late, confirmed'],
+    ['pending', 'Bed 4, Rowan Ashby, not sent, not yet confirmed by ward server', 'Bed 4, Rowan Ashby, in bed 3 h, 1 note, not sent, 2 tasks, 1 late, not yet confirmed by ward server'],
+    ['conflict', 'Bed 4, conflict: 2 patients, charge nurse must choose', 'Bed 4, conflict: 2 patients, 1 note, 2 tasks, 1 late, charge nurse must choose'],
+    ['pendingOut', 'Bed 4, Rowan Ashby, not sent: move or discharge', 'Bed 4, Rowan Ashby, 1 note, not sent, 2 tasks, 1 late: move or discharge'],
+  ])('%s: says the status in words, never by colour alone', (key, bare, full) => {
+    const s = states[key]!;
+    expect(cardName('Bed 4', s)).toBe(bare);
+    expect(cardName('Bed 4', s, { open: 0, overdue: 0 }, 0)).toBe(bare);
+    expect(cardName('Bed 4', s, tasks, 1, '3 h')).toBe(full);
   });
 
-  it('adds open and late tasks right after the main words, as the card shows them', () => {
-    const t = { open: 2, overdue: 1 };
-    expect(cardName('Bed 4', { kind: 'empty' }, t)).toBe('Bed 4, empty, 2 tasks, 1 late, ready');
-    expect(cardName('Bed 4', { kind: 'occupied', patientId: 'T-K3P-0001', label: 'Rowan Ashby', pending: true }, { open: 1, overdue: 0 })).toBe(
-      'Bed 4, Rowan Ashby, 1 task, not sent, not yet confirmed by ward server',
-    );
-    expect(cardName('Bed 4', { kind: 'conflict', count: 2 }, t)).toBe('Bed 4, conflict: 2 patients, 2 tasks, 1 late, charge nurse must choose');
-    expect(cardName('Bed 4', { kind: 'empty' }, { open: 0, overdue: 0 })).toBe('Bed 4, empty, ready');
-    expect(cardName('Bed 4', { kind: 'occupied', patientId: 'T-K3P-0001', label: 'Rowan Ashby', pending: false }, t, 2)).toBe(
-      'Bed 4, Rowan Ashby, 2 tasks, 1 late, 2 notes, confirmed',
-    );
-    expect(cardName('Bed 4', { kind: 'empty' }, undefined, 1)).toBe('Bed 4, empty, 1 note, ready');
-  });
-});
-
-describe('cardName time in bed', () => {
-  const occupied = { kind: 'occupied', patientId: 'T-K3P-0001', label: 'Rowan Ashby', pending: false } as const;
-  it('ends an occupied name with the time in bed', () => {
-    expect(cardName('Bed 4', occupied, { open: 1, overdue: 0 }, 1, '3 h')).toBe('Bed 4, Rowan Ashby, 1 task, 1 note, confirmed, in bed 3 h');
-    expect(cardName('Bed 4', { ...occupied, pending: true }, undefined, 0, '3 h')).toBe('Bed 4, Rowan Ashby, not sent, not yet confirmed by ward server, in bed 3 h');
-  });
-  it('ignores it for every other state', () => {
-    for (const s of [{ kind: 'empty' }, { kind: 'conflict', count: 2 }, { kind: 'pendingOut', patientId: 'T-K3P-0001', label: 'Rowan Ashby' }] as CardState[]) {
-      expect(cardName('Bed 4', s, undefined, 0, '3 h')).toBe(cardName('Bed 4', s));
-    }
+  // The tile (BedCard in Board.tsx) shows: bed, name or status, in bed, notes, Not sent, tasks.
+  it.each(Object.entries(states))('%s: the visible words, in tile order, are one unbroken run inside the name (WCAG 2.5.3)', (_key, s) => {
+    const plain = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    for (const t of [undefined, { open: 1, overdue: 0 }, tasks])
+      for (const notes of [0, 1, 2])
+        for (const inBed of [undefined, '3 h']) {
+          const visible = [
+            'Bed 4',
+            s.kind === 'empty' ? 'Empty ready' : s.kind === 'conflict' ? 'Conflict: 2 patients' : s.label,
+            ...(s.kind === 'occupied' && inBed ? [`In bed ${inBed}`] : []),
+            ...noteWords(notes),
+            ...((s.kind === 'occupied' && s.pending) || s.kind === 'pendingOut' ? ['Not sent'] : []),
+            ...taskWords(t),
+          ];
+          expect(plain(cardName('Bed 4', s, t, notes, inBed))).toContain(plain(visible.join(' ')));
+        }
   });
 });
 

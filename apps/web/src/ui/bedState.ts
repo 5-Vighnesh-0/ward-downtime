@@ -39,18 +39,22 @@ export const taskWords = (t: TaskSummary | undefined): string[] =>
 /** "2 notes": handoff notes for the current occupant (notesFor), shown on the card like tasks. */
 export const noteWords = (n: number): string[] => (n === 0 ? [] : [`${n} ${n === 1 ? 'note' : 'notes'}`]);
 
-/** `inBed` ("3 h") is said only for an occupied bed. */
+/** Accessible name of a bed tile. The tile's visible words (bed, name or status, in bed, notes, not sent, tasks) must be one
+ *  unbroken run inside it (WCAG 2.5.3), so words only a screen reader hears go last. `inBed` ("3 h") is for an occupied bed only. */
 export function cardName(bedLabel: string, s: CardState, tasks?: TaskSummary, notes = 0, inBed?: string): string {
-  const t = [...taskWords(tasks), ...noteWords(notes)].map((w) => `, ${w}`).join('');
+  const n = noteWords(notes).map((w) => `, ${w}`).join('');
+  const t = taskWords(tasks).map((w) => `, ${w}`).join('');
   switch (s.kind) {
     case 'empty':
-      return `${bedLabel}, empty${t}, ready`;
-    case 'occupied':
-      return `${bedLabel}, ${s.label}${t}, ${s.pending ? 'not sent, not yet confirmed by ward server' : 'confirmed'}${inBed ? `, in bed ${inBed}` : ''}`;
+      return `${bedLabel}, empty, ready${n}${t}`;
+    case 'occupied': {
+      const who = `${bedLabel}, ${s.label}${inBed ? `, in bed ${inBed}` : ''}${n}`;
+      return s.pending ? `${who}, not sent${t}, not yet confirmed by ward server` : `${who}${t}, confirmed`;
+    }
     case 'conflict':
-      return `${bedLabel}, conflict: ${s.count} patients${t}, charge nurse must choose`; // contains the visible text (WCAG 2.5.3)
+      return `${bedLabel}, conflict: ${s.count} patients${n}${t}, charge nurse must choose`;
     case 'pendingOut':
-      return `${bedLabel}, ${s.label}${t}, not sent: move or discharge`;
+      return `${bedLabel}, ${s.label}${n}, not sent${t}: move or discharge`;
   }
 }
 
