@@ -18,13 +18,13 @@ Event log, server ordering, one patient per bed, human conflict resolution, no C
 
 ## 1. Overview row
 
-One row above the bays on the Board screen. It replaces today's counts row of filter buttons (`countLabel` buttons in `apps/web/src/screens/Board.tsx`). Below 900 px wide it wraps to two rows.
+A row of cards above the bays on the Board screen. It replaces today's counts row of filter buttons (`countLabel` buttons in `apps/web/src/screens/Board.tsx`). The layout follows its own width, not the window's, because the side rail and an open bed panel take space: one row from 960 px (about a 1200 px window), four cards with recent activity below them from 640 px, and two columns under that.
 
 | Card | Shows | Tap |
 |---|---|---|
 | How full | "50% full · 6 of 12" and a fullness bar in the accent colour | none (not a button) |
 | Free beds | "6 free beds" | toggles the Empty filter |
-| Needs attention | "2 late tasks" (amber), "1 conflict" (red), "1 not sent" (amber); each line only when its count is above 0; "Nothing needs attention" when all are 0 | each line is its own toggle: late tasks → beds with a late task, conflict → Conflict filter, not sent → Pending filter |
+| Needs attention | "2 late tasks" (amber), "1 conflict" (red), "1 not sent" (amber); each line only when its count is above 0, except that the active filter's button stays at 0 so it can be cleared; "Nothing needs attention" when there is no line to show | each line is its own toggle: late tasks → beds with a late task, conflict → Conflict filter, not sent → Pending filter |
 | Waiting for a bed | "1 waiting" ("No one waiting" at 0) | opens the Unplaced screen |
 | Recent activity | the 3 newest changes, e.g. "Bed 2 · Maxine W. admitted · 10 min · S-0903"; unsent ones end "· Not sent" instead of a time; "No changes yet" when empty | "My changes" opens the My changes screen |
 
