@@ -16,7 +16,7 @@ const tryAs = (page: Page, role: TryAs) => page.getByRole('button', { name: `Try
 async function enter(page: Page, role: TryAs): Promise<void> {
   await tryAs(page, role).click();
   await expect(page.getByRole('heading', { name: 'Beds', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Bed 1, .*, confirmed$/ })).toBeVisible(); // the ward's log has arrived
+  await expect(page.getByRole('button', { name: /^Bed 1, .*, confirmed, in bed / })).toBeVisible(); // the ward's log has arrived
 }
 
 /** Records if the page ever shows one of these texts, even for a moment. Call before the first page.goto. */
