@@ -55,6 +55,7 @@ async function conflictOnBed4(a: Page, b: Page): Promise<void> {
 
 /** Serious and critical WCAG 2.2 A/AA violations (A11Y-01 allows none). */
 async function axe(page: Page): Promise<string[]> {
+  await page.evaluate(() => Promise.all(document.getAnimations().map((x) => x.finished))); // mid-fade colours would fail contrast
   const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
   return r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
 }
@@ -258,6 +259,13 @@ test('"Keep neither" while offline: the bed says Conflict and Not sent and count
   await expect(overview(a).getByRole('button', { name: /conflict/ })).toHaveCount(0);
   await expectFilter(a, '3 free beds', [/^Bed 1\b/, /^Bed 2\b/, /^Bed 3\b/], 4);
   await expectFilter(a, '1 not sent', [/^Bed 4\b/], 4);
+  await tile.click();
+  const panel = a.getByRole('dialog', { name: 'Bed 4: conflict' });
+  await expect(panel.getByText('The bed is free once the ward server confirms it.')).toBeVisible();
+  await expect(panel.getByRole('button', { name: /^(Admit|Discharge|Move bed|Choose who stays)/ })).toHaveCount(0); // nothing to do here but wait
+  if (browserName === 'chromium') expect(await axe(a)).toEqual([]);
+  await a.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
   if (browserName === 'chromium') expect(await axe(a)).toEqual([]);
 
   await reconnect(a);
