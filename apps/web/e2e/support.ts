@@ -129,8 +129,12 @@ export async function rename(page: Page, bed: number, from: string, to: string):
   await expect(page.getByRole('button', { name: new RegExp(`^Bed ${bed}, ${to}, `) })).toBeVisible();
 }
 
-/** Each bed card's accessible name, in order: the board as the user sees it. */
-export const boardOf = (page: Page) => page.getByRole('list').first().getByRole('button').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+/** Each bed card's accessible name, in order: the board as the user sees it. The time in bed is left out: it depends on when each tablet is read. */
+export async function boardOf(page: Page): Promise<string[]> {
+  const names = await page.locator('button[id^="bed-"]').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label') ?? ''));
+  expect(names, 'bed cards on the board').not.toEqual([]); // two empty lists would compare as equal
+  return names.map((n) => n.replace(/, in bed (just now|\d+ (min|h|d))$/, ''));
+}
 
 /** Waits until the service worker controls the page, so the app shell loads offline. */
 export const swReady = (page: Page) => page.evaluate(async () => !!(await navigator.serviceWorker.ready));

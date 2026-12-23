@@ -43,7 +43,7 @@ test('E2E-02: 5 offline changes survive closing the browser, then confirm when b
     page = ctx.pages()[0] ?? (await ctx.newPage());
     await page.goto('/');
     await unlock(page); // starts locked; the PIN is checked on the device
-    await page.getByRole('button', { name: 'My changes', exact: true }).click();
+    await tab(page, 'My changes');
     await expect(page.getByText('Pending: not yet sent')).toHaveCount(5);
     await ctx.setOffline(false);
     await expect(page.getByText('Nothing waiting. All changes from this tablet are confirmed.')).toBeVisible({ timeout: 5_000 });
@@ -112,7 +112,7 @@ test('E2E-07: unsent changes are saved to an encrypted file that opens with the 
   await configureBeds(page, 2);
   await context.setOffline(true);
   await admit(page, 1, 'Rowan Ashby');
-  await page.getByRole('button', { name: 'My changes', exact: true }).click();
+  await tab(page, 'My changes');
   const passphrase = 'ward downtime test passphrase';
   await page.getByLabel('Passphrase (at least 12 characters)').fill(passphrase);
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Save to file' }).click()]);

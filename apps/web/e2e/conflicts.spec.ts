@@ -41,7 +41,7 @@ for (const order of ['A first', 'B first'] as const) {
     expect(board.outcomes[rows[0].id]).toMatchObject({ kind: 'rejected' });
     await b.getByRole('button', { name: 'Unplaced', exact: true }).click();
     await expect(b.getByRole('button', { name: 'Admit Rowan Ashby to a bed' })).toBeVisible();
-    await b.getByRole('button', { name: 'My changes', exact: true }).click();
+    await tab(b, 'My changes');
     await expect(b.getByText(/^Not kept/)).toBeVisible();
 
     // E13: the unplaced patient goes to another bed under the same temp ID.
@@ -73,7 +73,7 @@ test('E2E-05: two tablets discharge the same patient offline; the second is harm
   for (const p of [a, b]) await expect(p.getByRole('button', { name: 'Bed 1, empty' })).toBeVisible({ timeout: 20_000 });
   expect(Object.keys((await serverBoard()).conflicts)).toEqual([]);
   expect(await boardOf(a)).toEqual(await boardOf(b));
-  await b.getByRole('button', { name: 'My changes', exact: true }).click();
+  await tab(b, 'My changes');
   await expect(b.getByText('✓ Confirmed, no change. The patient was not in a bed, so nothing changed.')).toBeVisible();
   await a.context().close();
   await b.context().close();
