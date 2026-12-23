@@ -40,7 +40,12 @@ Each occupied tile shows, in this order:
 3. One meta line: "In bed 3 h" (or "In bed 25 min", "In bed 2 d") and "1 note" / "2 notes" when there are notes.
 4. A task chip "2 tasks · 1 late" (amber when anything is late, neutral otherwise), only when the bed has open tasks.
 
-Empty tiles: dashed outline, bed number, "Empty · ready". Conflict and not-sent tiles keep today's outline, colour and words. Bay headings add how full the bay is: "Bay A · 4 of 6 full". The tile's accessible name (today's `cardName`) ends with the time in bed on occupied beds (", in bed 3 h") and with ", ready" on empty ones.
+Empty tiles: dashed outline, bed number, "Empty · ready". Conflict and not-sent tiles keep today's outline, colour and words. Bay headings add how full the bay is: "Bay A · 4 of 6 full". The tile's accessible name (today's `cardName`) contains the tile's visible words, in the order shown, as one unbroken run (WCAG 2.5.3). With notes N (", 1 note") and tasks T (", 2 tasks, 1 late"), each only when present:
+- Empty: "Bed 4, empty, ready" N T
+- Occupied, confirmed: "Bed 4, Rowan Ashby, in bed 3 h" N T ", confirmed"
+- Occupied, not sent: "Bed 4, Rowan Ashby" (", in bed 3 h" when known) N ", not sent" T ", not yet confirmed by ward server"
+- Conflict: "Bed 4, conflict: 2 patients" N T ", charge nurse must choose"
+- Move or discharge not sent: "Bed 4, Rowan Ashby" N ", not sent" T ": move or discharge"
 
 ## 3. Where the numbers come from (all on the tablet, offline)
 

@@ -1175,12 +1175,12 @@ Filters are Empty, Conflict, Pending and Late; there is no Occupied filter. One 
 
 **Tile contents.** An occupied tile has a large bed number (`text-xl`), an initials circle (hidden from screen readers) and the patient label, one meta line ("In bed 3 h", "2 notes"), and a chip for open tasks ("2 tasks · 1 late", amber when any is late). An empty tile says "Empty · ready". Time in bed comes from the server time of the confirmed change that put the patient there, corrected by the clock offset (SEC-28). It is display only, and is not shown until that change is confirmed.
 
-In the accessible name, the time in bed comes last on an occupied bed and "ready" comes last on an empty one, after any tasks and notes.
+The accessible name contains the tile's visible words, in the order shown, as one unbroken run (WCAG 2.5.3): bed, name, time in bed, notes, "not sent", tasks. Words that are not on the tile come after that run, so a confirmed occupied bed always ends in "confirmed": "Bed 4, Rowan Ashby, in bed 3 h, 1 note, 2 tasks, 1 late, confirmed". The table shows names without notes or tasks.
 
 | State | Visual (never colour alone) | Accessible name |
 |---|---|---|
 | Empty | Dashed outline, "Empty · ready" text | "Bed 4, empty, ready" |
-| Occupied, confirmed | Solid border, large bed number | "Bed 4, Rowan Ashby, confirmed, in bed 3 h" |
+| Occupied, confirmed | Solid border, large bed number | "Bed 4, Rowan Ashby, in bed 3 h, confirmed" |
 | Occupied, not sent | Dashed border + clock icon + "Not sent" | "Bed 4, Rowan Ashby, not sent, not yet confirmed by ward server" |
 | Conflict | Red outline and tint, warning triangle, "Conflict: 2 patients" | "Bed 4, conflict: 2 patients, charge nurse must choose" |
 | Discharge/transfer out not sent | Strike-through label + "Not sent" | "Bed 4, Rowan Ashby, not sent: move or discharge" |
