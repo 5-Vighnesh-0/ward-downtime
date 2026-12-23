@@ -42,10 +42,8 @@ async function lateTask(page: Page, bed: number, note?: string): Promise<void> {
   await page.keyboard.press('Escape');
 }
 
-/** Tablet A offline with everything that needs attention: bed 1 not sent, bed 2 with a late task, bed 4 in conflict. */
-async function attentionBoard(browser: Browser) {
-  const { a, b } = await twoTablets(browser);
-  await lateTask(a, 2);
+/** Both tablets admit into bed 4 while offline, then reconnect. */
+async function conflictOnBed4(a: Page, b: Page): Promise<void> {
   await a.context().setOffline(true);
   await b.context().setOffline(true);
   await admit(a, 4, 'Imani Calloway');
@@ -53,6 +51,19 @@ async function attentionBoard(browser: Browser) {
   await reconnect(a);
   await reconnect(b);
   await expect(button(a, '1 conflict')).toBeVisible({ timeout: 20_000 });
+}
+
+/** Serious and critical WCAG 2.2 A/AA violations (A11Y-01 allows none). */
+async function axe(page: Page): Promise<string[]> {
+  const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+  return r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
+}
+
+/** Tablet A offline with everything that needs attention: bed 1 not sent, bed 2 with a late task, bed 4 in conflict. */
+async function attentionBoard(browser: Browser) {
+  const { a, b } = await twoTablets(browser);
+  await lateTask(a, 2);
+  await conflictOnBed4(a, b);
   await a.context().setOffline(true);
   await admit(a, 1, 'Mira Holt');
   for (const name of ['1 late task', '1 conflict', '1 not sent']) await expect(button(a, name)).toBeVisible();
@@ -158,9 +169,7 @@ test('A11Y-01: axe passes on tiles that combine notes, late tasks and Not sent (
     await expect(page.getByRole('button', { name })).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
 
-  const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
-  const bad = r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
-  expect(bad).toEqual([]);
+  expect(await axe(page)).toEqual([]);
 });
 
 test('recent activity shows a new admit at the top, "Not sent" while offline, and opens My changes; tiles show initials and time in bed (FR-1, FR-10)', async ({ browser }) => {
@@ -172,7 +181,7 @@ test('recent activity shows a new admit at the top, "Not sent" while offline, an
   await expect(tile).toBeVisible();
   // Drawn by CSS, so they are not part of the tile's text.
   expect(await tile.locator('[data-initials]').evaluate((el) => getComputedStyle(el, '::before').content)).toBe('"RA"');
-  await expect(tile.getByText(/^In bed (just now|\d+ min)$/)).toBeVisible();
+  await expect(tile.getByText(/^In bed (under 1 min|\d+ min)$/)).toBeVisible();
 
   await a.context().setOffline(true);
   await admit(a, 2, 'Imani Calloway');
@@ -206,6 +215,76 @@ test('a bed with an unsent discharge counts as full until the ward server confir
   await expect(overview(page).getByText('0% full', { exact: true })).toBeVisible({ timeout: 20_000 });
   await expect(button(page, '2 free beds')).toBeVisible();
   await expect(page.getByRole('heading', { name: /0 of 2 full$/ })).toBeVisible();
+});
+
+test('"not sent" stays as "0 not sent" while its filter is on, so it can be cleared after everything is sent (FR-1, FR-10)', async ({ page }) => {
+  await setUpTablet(page);
+  await configureBeds(page, 3);
+  await page.context().setOffline(true);
+  await admit(page, 1, 'Rowan Ashby');
+  await button(page, '1 not sent').click();
+  await expect(tiles(page)).toHaveText([/^Bed 1\b/]);
+
+  await reconnect(page);
+  const none = button(page, '0 not sent');
+  await expect(none).toHaveAttribute('aria-pressed', 'true', { timeout: 20_000 });
+  await expect(page.getByText('No beds match this filter.')).toBeVisible();
+  await pastGuard(page);
+  await none.click();
+  await expect(tiles(page)).toHaveCount(3);
+  await expect(none).toHaveCount(0);
+  await expect(overview(page).getByText('Nothing needs attention')).toBeVisible();
+});
+
+test('"Keep neither" while offline: the bed says Conflict and Not sent and counts as full until the server confirms it (FR-1, FR-7, FR-10, NFR-A11y)', async ({ browser, browserName }) => {
+  const { a, b } = await twoTablets(browser);
+  await lateTask(a, 4, 'Note for bed 4'); // written while empty, so the tile keeps the note throughout
+  await conflictOnBed4(a, b);
+  await expect(a.getByRole('button', { name: 'Bed 4, conflict: 2 patients, 1 note, 1 task, 1 late, charge nurse must choose', exact: true })).toBeVisible();
+  if (browserName === 'chromium') expect(await axe(a)).toEqual([]);
+
+  await a.context().setOffline(true);
+  await tab(a, 'Conflicts');
+  await a.getByRole('button', { name: 'Keep neither' }).click();
+  await a.getByRole('dialog').getByRole('button', { name: 'Keep neither' }).click();
+  await expect(a.getByText(/^No conflicts\./)).toBeVisible();
+  await tab(a, 'Board');
+
+  const tile = a.getByRole('button', { name: 'Bed 4, conflict, 1 note, not sent, 1 task, 1 late: waiting for ward server', exact: true });
+  await expect(tile).toBeVisible();
+  await expect(tile).toHaveText(/^Bed 4\b.*Conflict.*1 note.*Not sent.*1 task.*1 late/);
+  await expect(overview(a).getByText('25% full')).toBeVisible();
+  await expect(a.getByRole('heading', { name: /1 of 4 full$/ })).toBeVisible();
+  await expect(overview(a).getByRole('button', { name: /conflict/ })).toHaveCount(0);
+  await expectFilter(a, '3 free beds', [/^Bed 1\b/, /^Bed 2\b/, /^Bed 3\b/], 4);
+  await expectFilter(a, '1 not sent', [/^Bed 4\b/], 4);
+  if (browserName === 'chromium') expect(await axe(a)).toEqual([]);
+
+  await reconnect(a);
+  await expect(a.getByRole('button', { name: 'Bed 4, empty, ready, 1 note, 1 task, 1 late', exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect(button(a, '4 free beds')).toBeVisible();
+  await expect(overview(a).getByText('0% full', { exact: true })).toBeVisible();
+  await a.context().close();
+  await b.context().close();
+});
+
+test('a long surname stays inside its tile, and the page never scrolls sideways (NFR-A11y)', async ({ page }) => {
+  await setUpTablet(page);
+  await configureBeds(page, 3);
+  await admit(page, 1, 'Constantinopoulos');
+  await admit(page, 2, 'Aleksandra Constantinopoulos');
+  for (const [width, height] of [[1180, 820], [320, 640]] as const) {
+    await page.setViewportSize({ width, height });
+    const wide = await tiles(page).evaluateAll((els) =>
+      els.flatMap((el) => {
+        const column = parseFloat(getComputedStyle(el.closest('ul') as HTMLElement).gridTemplateColumns);
+        const { width: tile } = el.getBoundingClientRect();
+        return tile > column + 0.5 || el.scrollWidth > el.clientWidth ? [`${el.id}: tile ${tile} px, text ${el.scrollWidth} of ${el.clientWidth} px, column ${column} px`] : [];
+      }),
+    );
+    expect(wide, `tiles too wide at ${width} px`).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `sideways scroll at ${width} px`).toBeLessThanOrEqual(0);
+  }
 });
 
 test('the font comes from the app, and the board renders in it with no network (NFR-A11y)', async ({ page, baseURL }) => {
