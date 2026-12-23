@@ -30,7 +30,7 @@ export function Overview(p: {
   return (
     // Sized by the space left for it, not the window: the side rail and an open bed panel take up to 38rem.
     <section aria-label="Ward overview" className="@container">
-      <div className="grid grid-cols-2 gap-2 @min-[640px]:grid-cols-3 @min-[800px]:grid-cols-[1fr_1fr_1fr_2.4fr] @min-[960px]:grid-cols-[1.2fr_1fr_1.1fr_1.4fr_2fr]">
+      <div className="grid grid-cols-1 gap-2 @min-[240px]:grid-cols-2 @min-[640px]:grid-cols-3 @min-[800px]:grid-cols-[1fr_1fr_1fr_2.4fr] @min-[960px]:grid-cols-[1.2fr_1fr_1.1fr_1.4fr_2fr]">
         <div className={card}>
           <p className="text-2xl font-bold tabular-nums">{p.occ.percent}% full</p>
           <p className="text-text-muted">
@@ -71,7 +71,7 @@ export function Overview(p: {
                   {a.text}
                   <span className="text-text-muted">
                     {' '}
-                    · {a.when} · {a.staffId}
+                    · {a.when} · <span className="whitespace-nowrap">{a.staffId}</span>
                   </span>
                 </li>
               ))}

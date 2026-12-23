@@ -4,7 +4,7 @@ import { looksLikeIdentifier, type Bays, type Board } from '@wdb/shared';
 import { copy } from '../copy.en.ts';
 import type { LedgerEntry } from '../sync/db.ts';
 import type { SyncEngine } from '../sync/engine.ts';
-import { cardName, cardState, groupByBay, initials, lateTaskBeds, matches, noteWords, notesFor, occupancy, recentActivity, relativeAge, taskSummary, taskWords, timeInBedMs, type CardState, type Filter, type TaskSummary } from '../ui/bedState.ts';
+import { cardName, cardState, groupByBay, inBedText, initials, lateTaskBeds, matches, noteWords, notesFor, occupancy, recentActivity, taskSummary, taskWords, type CardState, type Filter, type TaskSummary } from '../ui/bedState.ts';
 import { Button, Field, Panel, useEngine } from '../ui/kit.tsx';
 import { Overview } from '../ui/Overview.tsx';
 
@@ -16,6 +16,7 @@ const cardStyle: Record<CardState['kind'] | 'occupiedPending', string> = {
   conflict: 'border-2 border-status-conflict bg-status-conflict-bg',
   occupiedPending: 'border-2 border-dashed border-status-pending bg-surface',
   pendingOut: 'border-2 border-dashed border-status-pending bg-surface',
+  conflictOut: 'border-2 border-dashed border-status-pending bg-surface',
 };
 
 /** Re-renders every 30 s, so tasks turn overdue without a tap. */
@@ -29,7 +30,7 @@ function useNow(): number {
 }
 
 function BedCard({ id, selected, label, state, tasks, notes, inBed, onOpen }: { id: string; selected: boolean; label: string; state: CardState; tasks: TaskSummary; notes: number; inBed: string | undefined; onOpen: () => void }) {
-  const pending = (state.kind === 'occupied' && state.pending) || state.kind === 'pendingOut';
+  const pending = matches('Pending', state);
   const words = taskWords(tasks);
   const [noteWord] = noteWords(notes);
   // One wrapping meta line (spec: at most one per tile). The spaces keep visible words in the accessible name (WCAG 2.5.3).
@@ -54,13 +55,13 @@ function BedCard({ id, selected, label, state, tasks, notes, inBed, onOpen }: { 
         <span className="flex max-w-full items-center gap-2 text-lg font-semibold">
           {/* Drawn by CSS: axe counts text here as a visible label, even when hidden from screen readers (WCAG 2.5.3). */}
           <span aria-hidden="true" data-initials={initials(state.label)} className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-surface-raised text-sm font-bold text-text before:content-[attr(data-initials)]" />
-          <span className={`min-w-0 break-words ${state.kind === 'pendingOut' ? 'line-through' : ''}`}>{state.label}</span>
+          <span className={`min-w-0 [overflow-wrap:anywhere] ${state.kind === 'pendingOut' ? 'line-through' : ''}`}>{state.label}</span>
         </span>
       )}
-      {state.kind === 'conflict' && (
+      {(state.kind === 'conflict' || state.kind === 'conflictOut') && (
         <span className="font-semibold text-status-conflict">
           <span aria-hidden="true">⚠ </span>
-          {copy.conflictTitle(state.count)}
+          {state.kind === 'conflict' ? copy.conflictTitle(state.count) : 'Conflict'}
         </span>
       )}
       {metaParts.length > 0 && ' '}
@@ -116,13 +117,6 @@ export function BoardScreen({ engine, bays, isAdmin, canNote, onResolve, onPanel
     const seqs = Object.values(s.confirmed.beds).flatMap((b) => (b.status === 'occupied' ? [b.placedAtSeq] : []));
     void engine.serverTimes(seqs).then(setTimes);
   }, [engine, s.confirmed.atSeq]);
-  /** "3 h", only when the ward server has confirmed the patient shown on the tile in this bed. */
-  const inBed = (id: string, state: CardState): string | undefined => {
-    const was = s.confirmed.beds[id];
-    if (state.kind !== 'occupied' || was?.status !== 'occupied' || was.occupant !== state.patientId) return undefined;
-    const ms = timeInBedMs(times[was.placedAtSeq] ?? null, now, s.clockOffsetMs);
-    return ms === null ? undefined : relativeAge(ms);
-  };
   // The page pads its content column while a bed is open, so notices and the last rows stay clear of the panel.
   useEffect(() => {
     onPanel?.(open !== null);
@@ -162,7 +156,7 @@ export function BoardScreen({ engine, bays, isAdmin, canNote, onResolve, onPanel
           <ul className="grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-2">
             {g.beds.map((b) => (
               <li key={b.id} className="grid">
-                <BedCard id={b.id} selected={open === b.id} label={b.label} state={b.state} tasks={b.tasks} notes={b.notes} inBed={inBed(b.id, b.state)} onOpen={() => setOpen(b.id)} />
+                <BedCard id={b.id} selected={open === b.id} label={b.label} state={b.state} tasks={b.tasks} notes={b.notes} inBed={inBedText(b.id, b.state, s.confirmed, times, now, s.clockOffsetMs)} onOpen={() => setOpen(b.id)} />
               </li>
             ))}
           </ul>
@@ -220,6 +214,13 @@ function BedSheet(p: { engine: SyncEngine; board: Board; confirmed: Board; bedId
     return (
       <Panel title={bedLabel} onClose={p.onClose}>
         <p>{state.label}: move or discharge not sent yet. It shows as confirmed once the ward server has it.</p>
+        {extras}
+      </Panel>
+    );
+  if (state.kind === 'conflictOut')
+    return (
+      <Panel title={`${bedLabel}: conflict`} onClose={p.onClose}>
+        <p>The conflict decision or discharge is not sent yet. The bed is free once the ward server confirms it.</p>
         {extras}
       </Panel>
     );
